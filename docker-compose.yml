@@ -14,24 +14,53 @@
 # the "opensign" profile, enabled with COMPOSE_PROFILES=opensign and
 # OPENSIGN_PUBLIC_URL; its domain is attached to the `opensign` service.
 # No fixed container or network names, so several client stacks can share a host.
+# Services on Dokploy's shared network (frontend, opensign) reach their
+# neighbours through ${STACK_NAME}-prefixed aliases: a bare service name such
+# as "backend" could resolve to another client's stack on that network.
 
 name: crm
 
 x-restart: &restart
   restart: unless-stopped
 
+# The VPS is shared between stacks: bounded logs everywhere.
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-no-new-privileges: &no-new-privileges
+  security_opt:
+    - no-new-privileges:true
+
 services:
   frontend:
-    <<: *restart
+    <<: [*restart, *logging, *no-new-privileges]
     build:
       context: ./frontend
+    environment:
+      BACKEND_HOST: ${STACK_NAME:-crm}-backend
     depends_on:
       backend:
         condition: service_healthy
+    read_only: true
+    # Unprivileged nginx: config rendered from its template at start-up, pid and
+    # temp files under /tmp.
+    tmpfs:
+      - /etc/nginx/conf.d:mode=1777
+      - /tmp
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
     networks: [internal]
 
   backend:
-    <<: *restart
+    <<: [*restart, *logging, *no-new-privileges]
     build:
       context: ./backend
     env_file: .env
@@ -40,6 +69,11 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       S3_ENDPOINT: garage:3900
       HTTP_ADDR: ":8080"
+      OPENSIGN_URL: http://${STACK_NAME:-crm}-opensign
+      # Go runtime sized to the container: one CPU, and a soft heap limit under
+      # the hard memory limit so the GC works harder before the kernel kills it.
+      GOMAXPROCS: "1"
+      GOMEMLIMIT: 400MiB
     depends_on:
       postgres:
         condition: service_healthy
@@ -47,10 +81,22 @@ services:
         condition: service_healthy
       garage-init:
         condition: service_completed_successfully
+    read_only: true
+    # Multipart uploads above 4 MB spill to the temp directory.
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
     volumes:
       # OpenSign's master key (empty when the opensign profile is off).
       - opensign-secrets:/run/opensign:ro
-    networks: [internal]
+    networks:
+      internal:
+        aliases: ["${STACK_NAME:-crm}-backend"]
     healthcheck:
       test: ["CMD", "/app/server", "-healthcheck"]
       interval: 10s
@@ -59,13 +105,28 @@ services:
       start_period: 10s
 
   postgres:
-    <<: *restart
+    <<: [*restart, *logging, *no-new-privileges]
     image: postgres:16-alpine
+    # The backend pool holds at most 10 connections; each idle one costs memory.
+    command: ["postgres", "-c", "max_connections=40"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
       TZ: ${TZ:-Asia/Jerusalem}
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql
+      - /tmp
+    cap_drop: [ALL]
+    # The entrypoint starts as root, fixes the data directory's owner and
+    # drops to the postgres user.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 1G
     volumes:
       - postgres-data:/var/lib/postgresql/data
     networks: [internal]
@@ -75,27 +136,55 @@ services:
       timeout: 5s
       retries: 10
 
+  # Only relays WebSocket events (pub/sub): nothing stored is worth keeping
+  # over memory, hence allkeys-lru.
   redis:
-    <<: *restart
+    <<: [*restart, *logging, *no-new-privileges]
     image: redis:7-alpine
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--appendonly", "yes"]
+    user: redis
+    # The password reaches Redis through a config file written at start-up,
+    # so it never shows in the command line.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        printf 'requirepass "%s"\n' "$$REDIS_PASSWORD" > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf --appendonly yes --maxmemory 64mb --maxmemory-policy allkeys-lru
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
     volumes:
       - redis-data:/data
     networks: [internal]
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
+      test: ["CMD-SHELL", "redis-cli ping | grep PONG"]
       interval: 5s
       timeout: 5s
       retries: 10
-    environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD}
 
   garage:
-    <<: *restart
+    <<: [*restart, *logging, *no-new-privileges]
     image: dxflrs/garage:v1.0.1
     environment:
       GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET}
       GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN}
+    read_only: true
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
     volumes:
       - ./docker/garage/garage.toml:/etc/garage.toml:ro
       - garage-meta:/var/lib/garage/meta
@@ -110,6 +199,7 @@ services:
   # One-shot: assigns the single-node layout, imports the S3 key and creates
   # the bucket through Garage's admin API. Idempotent, safe to re-run.
   garage-init:
+    <<: [*logging, *no-new-privileges]
     image: alpine:3.20
     command: ["sh", "/init.sh"]
     environment:
@@ -129,6 +219,7 @@ services:
   # in its own stack. Secrets are generated on the server by opensign-init.
 
   opensign-init:
+    <<: [*logging, *no-new-privileges]
     image: alpine:3.20
     profiles: [opensign]
     command: ["sh", "/init.sh"]
@@ -141,12 +232,19 @@ services:
     networks: [internal]
 
   opensign-mongo:
-    <<: *restart
+    <<: [*restart, *logging, *no-new-privileges]
     image: mongo:7
     profiles: [opensign]
     # Small footprint: the VPS also runs the other environments.
     command: ["--wiredTigerCacheSizeGB", "0.25"]
-    mem_limit: 512m
+    cap_drop: [ALL]
+    # Same root-then-drop entrypoint as postgres.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
     volumes:
       - opensign-mongo:/data/db
     networks: [internal]
@@ -158,11 +256,20 @@ services:
       start_period: 20s
 
   opensign-server:
-    <<: *restart
-    image: opensign/opensignserver:main
+    <<: [*restart, *logging, *no-new-privileges]
+    # Pinned: "main" moves with every upstream commit. Bump the digest on purpose.
+    image: opensign/opensignserver:main@sha256:c4c5d3a0935dd9dd2753e17e944217dbb4f40e48698281daf1cbace28b4381d5
     profiles: [opensign]
     entrypoint: ["sh", "/start-server.sh"]
-    mem_limit: 1g  # LibreOffice runs here while converting a contract
+    # LibreOffice runs here as a child process while converting a contract:
+    # an init reaps it, and the limits keep a conversion from starving the
+    # other stacks.
+    init: true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 1G
     environment:
       NODE_ENV: production
       APP_ID: opensign
@@ -183,29 +290,48 @@ services:
         condition: service_completed_successfully
       opensign-mongo:
         condition: service_healthy
-    networks: [internal]
+    networks:
+      internal:
+        aliases: ["${STACK_NAME:-crm}-opensign-server"]
 
   opensign-client:
-    <<: *restart
-    image: opensign/opensign:main
+    <<: [*restart, *logging, *no-new-privileges]
+    image: opensign/opensign:main@sha256:ff2e639820d7fe12f4099103399f4c3220d6873dedba14aed9a899fcd38781f5
     profiles: [opensign]
-    mem_limit: 256m
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
     environment:
       PUBLIC_URL: ${OPENSIGN_PUBLIC_URL:-http://localhost}
-    networks: [internal]
+    networks:
+      internal:
+        aliases: ["${STACK_NAME:-crm}-opensign-client"]
 
   # Entry point published by Dokploy (domain → service "opensign", port 80).
   opensign:
-    <<: *restart
+    <<: [*restart, *logging, *no-new-privileges]
     image: caddy:2-alpine
     profiles: [opensign]
-    mem_limit: 64m
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+    environment:
+      OPENSIGN_SERVER_HOST: ${STACK_NAME:-crm}-opensign-server
+      OPENSIGN_CLIENT_HOST: ${STACK_NAME:-crm}-opensign-client
     volumes:
       - ./docker/opensign/Caddyfile:/etc/caddy/Caddyfile:ro
     depends_on:
       - opensign-server
       - opensign-client
-    networks: [internal]
+    networks:
+      internal:
+        aliases: ["${STACK_NAME:-crm}-opensign"]
 
 networks:
   internal: {}
