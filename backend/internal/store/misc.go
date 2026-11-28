@@ -71,6 +71,11 @@ func (s *Store) ListNotifications(ctx context.Context, userID *uuid.UUID, limit 
 	return collect(rows, err, scanNotification)
 }
 
+func (s *Store) PurgeNotifications(ctx context.Context, before time.Time) error {
+	_, err := s.q.Exec(ctx, `DELETE FROM notifications WHERE created_at < $1`, before)
+	return mapErr(err)
+}
+
 func (s *Store) MarkNotificationsRead(ctx context.Context, userID uuid.UUID) error {
 	_, err := s.q.Exec(ctx, `UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL`, userID)
 	return mapErr(err)

@@ -352,3 +352,13 @@ func (s *Service) SendDueReminders(ctx context.Context) {
 		slog.Error("scheduler: mark reminded", "err", err)
 	}
 }
+
+// NotificationRetention is how long the notification log (bell and admin
+// view) keeps a message; the e-mail itself is already delivered.
+const NotificationRetention = 90 * 24 * time.Hour
+
+func (s *Service) PurgeNotifications(ctx context.Context) {
+	if err := s.store.PurgeNotifications(ctx, s.now().Add(-NotificationRetention)); err != nil {
+		slog.Error("scheduler: purge notifications", "err", err)
+	}
+}

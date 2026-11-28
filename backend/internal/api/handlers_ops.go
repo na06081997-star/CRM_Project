@@ -30,7 +30,7 @@ func (s *Server) listPayments(w http.ResponseWriter, r *http.Request) {
 func paymentFilter(r *http.Request) store.PaymentFilter {
 	return store.PaymentFilter{
 		BookingID: qUUID(r, "bookingId"), CustomerID: qUUID(r, "customerId"), Method: r.URL.Query().Get("method"),
-		From: qTime(r, "from"), To: qTime(r, "to"), Limit: qInt(r, "limit", 500),
+		From: qTime(r, "from"), To: qTime(r, "to"), Limit: qLimit(r, 500),
 	}
 }
 
@@ -238,7 +238,7 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("all") == "true" && a.Can(domain.ActViewAudit) {
 			uid = nil
 		}
-		return s.svc.Store().ListNotifications(r.Context(), uid, qInt(r, "limit", 30))
+		return s.svc.Store().ListNotifications(r.Context(), uid, qLimit(r, 30))
 	})(w, r)
 }
 
@@ -256,7 +256,7 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		return s.svc.Store().ListAudit(r.Context(), store.AuditFilter{
-			Entity: r.URL.Query().Get("entity"), EntityID: qUUID(r, "entityId"), Before: qTime(r, "before"), Limit: qInt(r, "limit", 100),
+			Entity: r.URL.Query().Get("entity"), EntityID: qUUID(r, "entityId"), Before: qTime(r, "before"), Limit: qLimit(r, 100),
 		})
 	})(w, r)
 }

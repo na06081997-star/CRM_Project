@@ -314,3 +314,31 @@ func TestSignageServedFromCacheUntilABookingChanges(t *testing.T) {
 		t.Fatal("unknown screen should fail")
 	}
 }
+
+func TestOldNotificationsArePurged(t *testing.T) {
+	svc, st := setup(t)
+	ctx := context.Background()
+	user := actor(t, st, "avi@matnas.local").User
+	if _, err := st.CreateNotification(ctx, domain.Notification{UserID: &user.ID, Channel: "email", Recipient: user.Email,
+		Subject: "תזכורת", Status: "sent"}); err != nil {
+		t.Fatal(err)
+	}
+	count := func() int {
+		list, err := st.ListNotifications(ctx, &user.ID, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+
+	svc.PurgeNotifications(ctx)
+	if count() == 0 {
+		t.Fatal("a fresh notification must stay")
+	}
+	later := time.Now().Add(NotificationRetention + time.Minute)
+	svc.now = func() time.Time { return later }
+	svc.PurgeNotifications(ctx)
+	if n := count(); n != 0 {
+		t.Fatalf("%d notifications older than %v are still stored", n, NotificationRetention)
+	}
+}

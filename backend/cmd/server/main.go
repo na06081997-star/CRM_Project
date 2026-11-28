@@ -198,6 +198,7 @@ func runScheduler(ctx context.Context, svc *service.Service) {
 		case <-hourly.C:
 			svc.MaterializeSchedules(ctx)
 			svc.PurgeAuth(ctx)
+			svc.PurgeNotifications(ctx)
 		}
 	}
 }

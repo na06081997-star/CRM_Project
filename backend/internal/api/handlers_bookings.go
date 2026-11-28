@@ -19,7 +19,7 @@ func bookingFilter(r *http.Request) store.BookingFilter {
 		CoordinatorID: qUUID(r, "coordinatorId"), CustomerID: qUUID(r, "customerId"),
 		ActivityID: qUUID(r, "activityId"),
 		Types:      qList(r, "types"), Statuses: qList(r, "statuses"),
-		Search: r.URL.Query().Get("q"), Limit: qInt(r, "limit", 0),
+		Search: r.URL.Query().Get("q"), Limit: qLimit(r, 0),
 		CancelRequested: r.URL.Query().Get("cancelRequested") == "true",
 		Source:          r.URL.Query().Get("source"),
 	}
@@ -187,7 +187,7 @@ func (s *Server) checkBooking(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listRequests(w http.ResponseWriter, r *http.Request) {
 	list, err := s.svc.ListRequests(r.Context(), mustActor(r), store.RequestFilter{
-		Status: r.URL.Query().Get("status"), Limit: qInt(r, "limit", 0), UserID: qUUID(r, "userId"),
+		Status: r.URL.Query().Get("status"), Limit: qLimit(r, 0), UserID: qUUID(r, "userId"),
 	})
 	if err != nil {
 		fail(w, r, err)
