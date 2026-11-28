@@ -38,6 +38,13 @@ func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(
 
 func call(t *testing.T, srv *httptest.Server, method, path, bearer string, body any) (int, map[string]any, http.Header) {
 	t.Helper()
+	return callHost(t, srv, "", method, path, bearer, body)
+}
+
+// callHost sends the request under another Host header, as Traefik does with
+// the public domain.
+func callHost(t *testing.T, srv *httptest.Server, host, method, path, bearer string, body any) (int, map[string]any, http.Header) {
+	t.Helper()
 	var rd *bytes.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -47,6 +54,9 @@ func call(t *testing.T, srv *httptest.Server, method, path, bearer string, body 
 	}
 	req, _ := http.NewRequest(method, srv.URL+path, rd)
 	req.Header.Set("Content-Type", "application/json")
+	if host != "" {
+		req.Host = host
+	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
@@ -190,7 +200,7 @@ func TestHTTPLoginFlow(t *testing.T) {
 	if code != http.StatusUnprocessableEntity {
 		t.Fatalf("malformed code: %d %v", code, wrong)
 	}
-	code, sess, hdr := call(t, srv, http.MethodPost, "/api/auth/verify", "", map[string]string{"challenge": handle, "code": otp})
+	code, sess, hdr := callHost(t, srv, "crm.kehila-test.co.il", http.MethodPost, "/api/auth/verify", "", map[string]string{"challenge": handle, "code": otp})
 	if code != 200 || sess["user"] == nil {
 		t.Fatalf("verify: %d %v", code, sess)
 	}

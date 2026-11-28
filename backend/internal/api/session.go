@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -21,14 +22,20 @@ const (
 	csrfHeader    = "X-CSRF-Token"
 )
 
-func (s *Server) secureCookies() bool { return strings.HasPrefix(s.cfg.PublicURL, "https://") }
+// secureCookies: Secure on the public https address. Traefik terminates TLS,
+// so the backend recognises it by the Host, not the scheme. A local run on
+// http://localhost keeps working with the example PUBLIC_URL.
+func (s *Server) secureCookies(r *http.Request) bool {
+	u, err := url.Parse(s.cfg.PublicURL)
+	return err == nil && u.Scheme == "https" && strings.EqualFold(r.Host, u.Host)
+}
 
-func (s *Server) openSession(w http.ResponseWriter, res service.SessionResult) error {
+func (s *Server) openSession(w http.ResponseWriter, r *http.Request, res service.SessionResult) error {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return err
 	}
-	secure := s.secureCookies()
+	secure := s.secureCookies(r)
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: res.Token, Path: "/", Expires: res.ExpiresAt,
 		HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode})
 	http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: base64.RawURLEncoding.EncodeToString(raw), Path: "/",
@@ -36,8 +43,8 @@ func (s *Server) openSession(w http.ResponseWriter, res service.SessionResult) e
 	return nil
 }
 
-func (s *Server) clearSession(w http.ResponseWriter) {
-	secure := s.secureCookies()
+func (s *Server) clearSession(w http.ResponseWriter, r *http.Request) {
+	secure := s.secureCookies(r)
 	for _, name := range []string{sessionCookie, csrfCookie} {
 		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(0, 0),
 			HttpOnly: name == sessionCookie, Secure: secure, SameSite: http.SameSiteLaxMode})

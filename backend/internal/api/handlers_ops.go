@@ -316,7 +316,7 @@ func (s *Server) devLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.svc.DemoLogin(u)
 	if err == nil {
-		err = s.openSession(w, res)
+		err = s.openSession(w, r, res)
 	}
 	if err != nil {
 		fail(w, r, err)

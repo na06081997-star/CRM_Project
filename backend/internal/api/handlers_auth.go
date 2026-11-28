@@ -60,7 +60,7 @@ func (s *Server) verifyCode(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.svc.VerifyCode(r.Context(), reqInfo(r), in.Challenge, in.Code)
 	if err == nil {
-		err = s.openSession(w, res)
+		err = s.openSession(w, r, res)
 	}
 	if err != nil {
 		fail(w, r, err)
@@ -153,7 +153,7 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	s.clearSession(w)
+	s.clearSession(w, r)
 	noContent(w)
 }
 
@@ -163,7 +163,7 @@ func (s *Server) logoutEverywhere(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	s.clearSession(w)
+	s.clearSession(w, r)
 	noContent(w)
 }
 
