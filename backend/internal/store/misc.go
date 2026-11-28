@@ -88,6 +88,25 @@ func (s *Store) Audit(ctx context.Context, actor *uuid.UUID, entity string, enti
 	return mapErr(err)
 }
 
+// AuditMany writes one entry per entity id in a single statement.
+func (s *Store) AuditMany(ctx context.Context, actor *uuid.UUID, entity, action string, ids []uuid.UUID, data []any) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	raws := make([]string, len(data))
+	for i, d := range data {
+		raw, err := json.Marshal(d)
+		if err != nil || d == nil {
+			raw = []byte("{}")
+		}
+		raws[i] = string(raw)
+	}
+	_, err := s.q.Exec(ctx, `INSERT INTO audit_log (actor_id, entity, entity_id, action, data)
+		SELECT $1, $2, u.id, $3, u.data FROM unnest($4::uuid[], $5::jsonb[]) AS u(id, data)`,
+		actor, entity, action, ids, raws)
+	return mapErr(err)
+}
+
 type AuditFilter struct {
 	Entity   string
 	EntityID *uuid.UUID

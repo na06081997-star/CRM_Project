@@ -47,7 +47,7 @@ type RequestFilter struct {
 	Limit  int
 }
 
-func (s *Store) ListRequests(ctx context.Context, f RequestFilter) ([]domain.BookingRequest, error) {
+func (f RequestFilter) where() *where {
 	w := &where{}
 	if f.Status != "" {
 		w.add("q.status = $%d", f.Status)
@@ -55,6 +55,18 @@ func (s *Store) ListRequests(ctx context.Context, f RequestFilter) ([]domain.Boo
 	if f.UserID != nil {
 		w.add("q.user_id = $%d", *f.UserID)
 	}
+	return w
+}
+
+func (s *Store) CountRequests(ctx context.Context, f RequestFilter) (int, error) {
+	w := f.where()
+	var n int
+	err := s.q.QueryRow(ctx, `SELECT count(*) FROM booking_requests q`+w.sql(), w.args...).Scan(&n)
+	return n, mapErr(err)
+}
+
+func (s *Store) ListRequests(ctx context.Context, f RequestFilter) ([]domain.BookingRequest, error) {
+	w := f.where()
 	sql := requestSelect + w.sql() + ` ORDER BY (q.status = 'pending') DESC, q.created_at DESC`
 	if f.Limit > 0 {
 		sql += " LIMIT " + w.next(f.Limit)

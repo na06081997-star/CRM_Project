@@ -192,11 +192,9 @@ func (s *Service) otherRoomAlternatives(ctx context.Context, room domain.Room, q
 	sort.SliceStable(rooms, func(i, j int) bool {
 		return rooms[i].BuildingID == room.BuildingID && rooms[j].BuildingID != room.BuildingID
 	})
-	out := []RoomOption{}
+	candidates := rooms[:0]
+	maxBuffer := 0
 	for _, r := range rooms {
-		if len(out) == 4 {
-			break
-		}
 		if r.ID == room.ID || !r.IsBookable || (q.Attendees > 0 && r.Capacity > 0 && r.Capacity < q.Attendees) {
 			continue
 		}
@@ -204,12 +202,32 @@ func (s *Service) otherRoomAlternatives(ctx context.Context, room domain.Room, q
 		if !domain.WithinOpeningHours(q.StartsAt, q.EndsAt, b.OpensAt, b.ClosesAt, s.loc) {
 			continue
 		}
-		conflicts, err := s.CheckConflicts(ctx, r.ID, q.StartsAt, q.EndsAt, uuid.Nil)
-		if err != nil {
-			return nil, err
+		candidates = append(candidates, r)
+		maxBuffer = max(maxBuffer, r.BufferMinutes)
+	}
+	if len(candidates) == 0 {
+		return []RoomOption{}, nil
+	}
+	// One read for every candidate room, same window as CheckConflicts.
+	existing, err := s.store.ListBookings(ctx, store.BookingFilter{
+		From: q.StartsAt.Add(-4 * time.Hour), To: q.EndsAt.Add(time.Duration(maxBuffer) * time.Minute),
+		Statuses: []string{"pending", "confirmed"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	byRoom := map[uuid.UUID][]domain.Booking{}
+	for _, b := range existing {
+		byRoom[b.RoomID] = append(byRoom[b.RoomID], b)
+	}
+	out := []RoomOption{}
+	for _, r := range candidates {
+		if len(out) == 4 {
+			break
 		}
-		if len(conflicts) == 0 {
-			out = append(out, RoomOption{RoomID: r.ID, RoomName: r.Name, BuildingName: b.Name, Capacity: r.Capacity})
+		cand := domain.Booking{RoomID: r.ID, StartsAt: q.StartsAt, EndsAt: q.EndsAt, BufferMinutes: r.BufferMinutes, Status: domain.StatusConfirmed}
+		if len(domain.FindConflicts(cand, byRoom[r.ID])) == 0 {
+			out = append(out, RoomOption{RoomID: r.ID, RoomName: r.Name, BuildingName: byID[r.BuildingID].Name, Capacity: r.Capacity})
 		}
 	}
 	return out, nil

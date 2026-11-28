@@ -415,9 +415,13 @@ func (s *Service) SearchAvailability(ctx context.Context, q AvailabilityQuery) (
 	}
 
 	var wStart, wEnd time.Time
+	var catalog equipmentCatalog
 	if q.From != "" && q.To != "" {
 		wStart, _ = clockOn(day, q.From, s.loc)
 		wEnd, _ = clockOn(day, q.To, s.loc)
+		if catalog, err = s.equipmentCatalog(ctx); err != nil {
+			return nil, err
+		}
 	}
 
 	out := []RoomAvailability{}
@@ -440,9 +444,8 @@ func (s *Service) SearchAvailability(ctx context.Context, q AvailabilityQuery) (
 			cand := domain.Booking{RoomID: r.ID, StartsAt: wStart, EndsAt: wEnd, BufferMinutes: r.BufferMinutes, Status: domain.StatusPending}
 			free := len(domain.FindConflicts(cand, byRoom[r.ID])) == 0 && domain.WithinOpeningHours(wStart, wEnd, b.OpensAt, b.ClosesAt, s.loc) && wStart.After(s.now())
 			ra.WindowFree = &free
-			if q, err := s.QuoteBooking(ctx, r.ID, domain.BookingRental, wStart, wEnd, nil); err == nil {
-				ra.EstimatedCost = &q.Total
-			}
+			cost := catalog.quote(r, domain.BookingRental, wStart, wEnd, nil).Total
+			ra.EstimatedCost = &cost
 		}
 		out = append(out, ra)
 	}

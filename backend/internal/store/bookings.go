@@ -16,12 +16,12 @@ const bookingSelect = `
 	       b.activity_id, b.coordinator_id, b.customer_id, b.request_id, b.series_id, b.attendees,
 	       b.equipment, b.tables_count, b.chairs_count, b.price, b.notes, b.internal_notes, b.created_by, b.created_at,
 	       b.cancel_requested_at, b.cancel_requested_by, b.cancel_request_reason,
-	       r.name, r.building_id, co.full_name, cu.name,
-	       COALESCE((SELECT sum(p.amount) FROM payments p WHERE p.booking_id = b.id), 0)
+	       r.name, r.building_id, co.full_name, cu.name, pay.paid
 	FROM bookings b
 	JOIN rooms r ON r.id = b.room_id
 	LEFT JOIN users co ON co.id = b.coordinator_id
-	LEFT JOIN customers cu ON cu.id = b.customer_id`
+	LEFT JOIN customers cu ON cu.id = b.customer_id
+	CROSS JOIN LATERAL (SELECT COALESCE(sum(p.amount), 0) AS paid FROM payments p WHERE p.booking_id = b.id) pay`
 
 func scanBooking(r pgx.Row) (domain.Booking, error) {
 	var b domain.Booking
@@ -52,7 +52,9 @@ type BookingFilter struct {
 	Payment string
 	// OwnerUserID limits to bookings the user runs (coordinator) or booked (portal customer).
 	OwnerUserID *uuid.UUID
-	Limit       int
+	// LargestBalanceFirst orders by amount still owed instead of start time.
+	LargestBalanceFirst bool
+	Limit               int
 }
 
 func (s *Store) ListBookings(ctx context.Context, f BookingFilter) ([]domain.Booking, error) {
@@ -105,7 +107,7 @@ func (s *Store) ListBookings(ctx context.Context, f BookingFilter) ([]domain.Boo
 		w.raw("b.request_id IS NOT NULL")
 	}
 	if f.Payment != "" {
-		const paid = "COALESCE((SELECT sum(p.amount) FROM payments p WHERE p.booking_id = b.id), 0)"
+		const paid = "pay.paid"
 		w.raw("b.price > 0 AND b.status IN ('pending', 'confirmed')")
 		switch f.Payment {
 		case "paid":
@@ -119,10 +121,14 @@ func (s *Store) ListBookings(ctx context.Context, f BookingFilter) ([]domain.Boo
 		}
 	}
 	if f.OnlyWithBalance {
-		w.raw("b.price > COALESCE((SELECT sum(p.amount) FROM payments p WHERE p.booking_id = b.id), 0)")
+		w.raw("b.price > pay.paid")
 		w.raw("b.status IN ('pending', 'confirmed')")
 	}
-	sql := bookingSelect + w.sql() + ` ORDER BY b.starts_at`
+	order := ` ORDER BY b.starts_at`
+	if f.LargestBalanceFirst {
+		order = ` ORDER BY b.price - pay.paid DESC, b.starts_at`
+	}
+	sql := bookingSelect + w.sql() + order
 	if f.Limit > 0 {
 		sql += " LIMIT " + w.next(f.Limit)
 	}

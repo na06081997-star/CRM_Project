@@ -325,9 +325,19 @@ func (s *Service) SendDueReminders(ctx context.Context) {
 		slog.Error("scheduler: due reminders", "err", err)
 		return
 	}
+	ids := make([]uuid.UUID, len(tasks))
+	for i, t := range tasks {
+		ids[i] = *t.AssigneeID
+	}
+	users, err := s.store.UsersByIDs(ctx, ids)
+	if err != nil {
+		slog.Error("scheduler: reminder assignees", "err", err)
+		return
+	}
+	reminded := make([]uuid.UUID, 0, len(tasks))
 	for _, t := range tasks {
-		u, err := s.store.UserByID(ctx, *t.AssigneeID)
-		if err != nil {
+		u, ok := users[*t.AssigneeID]
+		if !ok {
 			continue
 		}
 		where := ""
@@ -336,8 +346,9 @@ func (s *Service) SendDueReminders(ctx context.Context) {
 		}
 		s.notifyUser(u, "תזכורת משימה",
 			fmt.Sprintf("שלום %s, תזכורת: %s%s בשעה %s.\nבסיום יש לסמן \"בוצע\" במערכת.", u.FullName, t.Title, where, t.DueAt.In(s.loc).Format("15:04")))
-		if err := s.store.MarkReminded(ctx, t.ID); err != nil {
-			slog.Error("scheduler: mark reminded", "task", t.ID, "err", err)
-		}
+		reminded = append(reminded, t.ID)
+	}
+	if err := s.store.MarkReminded(ctx, reminded); err != nil {
+		slog.Error("scheduler: mark reminded", "err", err)
 	}
 }

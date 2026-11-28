@@ -36,6 +36,19 @@ func (s *Store) UserByID(ctx context.Context, id uuid.UUID) (domain.User, error)
 	return scanUser(s.q.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, id))
 }
 
+func (s *Store) UsersByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]domain.User, error) {
+	rows, err := s.q.Query(ctx, `SELECT `+userCols+` FROM users WHERE id = ANY($1)`, ids)
+	users, err := collect(rows, err, scanUser)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]domain.User, len(users))
+	for _, u := range users {
+		out[u.ID] = u
+	}
+	return out, nil
+}
+
 // UserByEmail matches case-insensitively. Several accounts sharing an e-mail
 // (legacy data, see `server auth-report`) give ErrNotFound: never guess.
 func (s *Store) UserByEmail(ctx context.Context, email string) (domain.User, error) {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/na06081997-star/CRM_Project/backend/internal/config"
 	"github.com/na06081997-star/CRM_Project/backend/internal/db"
@@ -39,12 +40,26 @@ func (r *recNotifier) Send(_ context.Context, m notify.Message) error {
 
 func setup(t *testing.T) (*Service, *store.Store) {
 	t.Helper()
+	svc, st, _ := setupCounted(t)
+	return svc, st
+}
+
+// setupCounted also returns a counter of the SQL statements sent, to pin the
+// number of round trips of a use case (no query per row in a loop).
+func setupCounted(t *testing.T) (*Service, *store.Store, *queryCounter) {
+	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
 	ctx := context.Background()
-	pool, err := db.Connect(ctx, url)
+	pcfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter := &queryCounter{}
+	pcfg.ConnConfig.Tracer = counter
+	pool, err := pgxpool.NewWithConfig(ctx, pcfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +78,7 @@ func setup(t *testing.T) (*Service, *store.Store) {
 	if err := svc.SeedDemo(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return svc, st
+	return svc, st, counter
 }
 
 func actor(t *testing.T, st *store.Store, email string) Actor {

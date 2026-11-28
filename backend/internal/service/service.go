@@ -44,6 +44,8 @@ type Service struct {
 
 	sign     *opensign.Client // nil or disabled: built-in signature only
 	signSync sync.Mutex       // one OpenSign status sync at a time
+
+	signage signageCache
 }
 
 func New(cfg *config.Config, st *store.Store, events Publisher, n Notifier, files storage.Store) *Service {
@@ -96,6 +98,9 @@ const (
 )
 
 func (s *Service) emit(ctx context.Context, typ string, data any, topics ...string) {
+	if typ == EvSignageChanged {
+		s.signage.clear()
+	}
 	if s.events == nil {
 		return
 	}

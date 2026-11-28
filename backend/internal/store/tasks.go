@@ -36,7 +36,7 @@ type TaskFilter struct {
 	From, To   time.Time
 }
 
-func (s *Store) ListTasks(ctx context.Context, f TaskFilter) ([]domain.Task, error) {
+func (f TaskFilter) where() *where {
 	w := &where{}
 	if f.AssigneeID != nil {
 		w.add("t.assignee_id = $%d", *f.AssigneeID)
@@ -56,6 +56,18 @@ func (s *Store) ListTasks(ctx context.Context, f TaskFilter) ([]domain.Task, err
 	if !f.To.IsZero() {
 		w.add("t.due_at < $%d", f.To)
 	}
+	return w
+}
+
+func (s *Store) CountTasks(ctx context.Context, f TaskFilter) (int, error) {
+	w := f.where()
+	var n int
+	err := s.q.QueryRow(ctx, `SELECT count(*) FROM tasks t`+w.sql(), w.args...).Scan(&n)
+	return n, mapErr(err)
+}
+
+func (s *Store) ListTasks(ctx context.Context, f TaskFilter) ([]domain.Task, error) {
+	w := f.where()
 	rows, err := s.q.Query(ctx, taskSelect+w.sql()+` ORDER BY t.due_at`, w.args...)
 	return collect(rows, err, scanTask)
 }
@@ -156,8 +168,11 @@ func (s *Store) DueForReminder(ctx context.Context, until time.Time) ([]domain.T
 	return collect(rows, err, scanTask)
 }
 
-func (s *Store) MarkReminded(ctx context.Context, id uuid.UUID) error {
-	_, err := s.q.Exec(ctx, `UPDATE tasks SET reminder_sent_at = now() WHERE id = $1`, id)
+func (s *Store) MarkReminded(ctx context.Context, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := s.q.Exec(ctx, `UPDATE tasks SET reminder_sent_at = now() WHERE id = ANY($1)`, ids)
 	return mapErr(err)
 }
 

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"sort"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -41,8 +42,35 @@ type Dashboard struct {
 	TopUnpaid       []domain.Booking        `json:"topUnpaid"`
 }
 
-// openHoursPerDay is the denominator for occupancy (07:00–23:00).
+// openHoursPerDay is the occupancy denominator of a building without valid hours.
 const openHoursPerDay = 16.0
+
+// openHoursByBuilding returns each building's daily opening hours, the
+// denominator of room occupancy.
+func (s *Service) openHoursByBuilding(ctx context.Context) (map[uuid.UUID]float64, error) {
+	buildings, err := s.store.ListBuildings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]float64, len(buildings))
+	for _, b := range buildings {
+		out[b.ID] = dailyOpenHours(b.OpensAt, b.ClosesAt)
+	}
+	return out, nil
+}
+
+func dailyOpenHours(opens, closes string) float64 {
+	o, err1 := time.Parse("15:04", opens)
+	c, err2 := time.Parse("15:04", closes)
+	if err1 != nil || err2 != nil || o.Equal(c) {
+		return openHoursPerDay
+	}
+	h := c.Sub(o).Hours()
+	if h < 0 { // closes after midnight
+		h += 24
+	}
+	return h
+}
 
 func (s *Service) Dashboard(ctx context.Context, actor Actor, buildingID *uuid.UUID) (Dashboard, error) {
 	if err := actor.Require(domain.ActViewDashboard); err != nil {
@@ -63,11 +91,17 @@ func (s *Service) Dashboard(ctx context.Context, actor Actor, buildingID *uuid.U
 	if err != nil {
 		return Dashboard{}, err
 	}
-	pending, err := s.store.ListRequests(ctx, store.RequestFilter{Status: "pending"})
+	pendingFilter := store.RequestFilter{Status: "pending"}
+	pendingCount, err := s.store.CountRequests(ctx, pendingFilter)
 	if err != nil {
 		return Dashboard{}, err
 	}
-	tasks, err := s.store.ListTasks(ctx, store.TaskFilter{Statuses: []string{"open", "in_progress"}, To: today.AddDate(0, 0, 1)})
+	pendingFilter.Limit = 5
+	latest, err := s.store.ListRequests(ctx, pendingFilter)
+	if err != nil {
+		return Dashboard{}, err
+	}
+	openTasks, err := s.store.CountTasks(ctx, store.TaskFilter{Statuses: []string{"open", "in_progress"}, To: today.AddDate(0, 0, 1)})
 	if err != nil {
 		return Dashboard{}, err
 	}
@@ -75,28 +109,24 @@ func (s *Service) Dashboard(ctx context.Context, actor Actor, buildingID *uuid.U
 	if err != nil {
 		pay = store.PaymentSummary{} // coordinators without payment rights still get a dashboard
 	}
-	unpaid, err := s.store.ListBookings(ctx, store.BookingFilter{OnlyWithBalance: true, BuildingID: buildingID})
+	unpaid, err := s.store.ListBookings(ctx, store.BookingFilter{OnlyWithBalance: true, BuildingID: buildingID, LargestBalanceFirst: true, Limit: 5})
+	if err != nil {
+		return Dashboard{}, err
+	}
+	dailyHours, err := s.openHoursByBuilding(ctx)
 	if err != nil {
 		return Dashboard{}, err
 	}
 
 	d := Dashboard{
-		PendingRequests: len(pending),
-		OpenTasks:       len(tasks),
+		PendingRequests: pendingCount,
+		LatestRequests:  latest,
+		OpenTasks:       openTasks,
 		Payments:        pay,
 		ByType:          map[string]int{},
 		Today:           []domain.Booking{},
+		TopUnpaid:       unpaid,
 	}
-	if len(pending) > 5 {
-		d.LatestRequests = pending[:5]
-	} else {
-		d.LatestRequests = pending
-	}
-	sort.Slice(unpaid, func(i, j int) bool { return unpaid[i].Balance() > unpaid[j].Balance() })
-	if len(unpaid) > 5 {
-		unpaid = unpaid[:5]
-	}
-	d.TopUnpaid = unpaid
 
 	roomHours := map[uuid.UUID]float64{}
 	dayCounts := make([]DayCount, 7)
@@ -129,16 +159,17 @@ func (s *Service) Dashboard(ctx context.Context, actor Actor, buildingID *uuid.U
 	}
 	d.Week = dayCounts
 
-	if n := float64(len(rooms)); n > 0 {
-		d.OccupancyToday = pct(todayHours, n*openHoursPerDay)
-		d.OccupancyWeek = pct(weekHours, n*openHoursPerDay*7)
-	}
+	var openPerDay float64
 	for _, r := range rooms {
+		h := dailyHours[r.BuildingID]
+		openPerDay += h
 		d.RoomsWeek = append(d.RoomsWeek, RoomOccupancy{
 			RoomID: r.ID, Name: r.Name, Color: r.Color, Hours: roomHours[r.ID],
-			Percent: pct(roomHours[r.ID], openHoursPerDay*7),
+			Percent: pct(roomHours[r.ID], h*7),
 		})
 	}
+	d.OccupancyToday = pct(todayHours, openPerDay)
+	d.OccupancyWeek = pct(weekHours, openPerDay*7)
 	sort.Slice(d.RoomsWeek, func(i, j int) bool { return d.RoomsWeek[i].Hours > d.RoomsWeek[j].Hours })
 	return d, nil
 }
@@ -163,6 +194,18 @@ type SignageView struct {
 }
 
 func (s *Service) Signage(ctx context.Context, slug string) (SignageView, error) {
+	now := s.now()
+	if view, ok := s.signage.get(slug, now); ok {
+		return view, nil
+	}
+	view, err := s.buildSignage(ctx, slug, now)
+	if err == nil {
+		s.signage.put(slug, view, now)
+	}
+	return view, err
+}
+
+func (s *Service) buildSignage(ctx context.Context, slug string, now time.Time) (SignageView, error) {
 	var view SignageView
 	f := store.RoomFilter{OnlyActive: true}
 	var screenID *uuid.UUID
@@ -190,7 +233,6 @@ func (s *Service) Signage(ctx context.Context, slug string) (SignageView, error)
 	for i, r := range rooms {
 		ids[i] = r.ID
 	}
-	now := s.now()
 	day := s.startOfDay(now)
 	bookings, err := s.store.ListBookings(ctx, store.BookingFilter{
 		From: day, To: day.AddDate(0, 0, 1), RoomIDs: ids, Statuses: []string{"confirmed"},
@@ -212,6 +254,10 @@ func (s *Service) Signage(ctx context.Context, slug string) (SignageView, error)
 
 // SignageTicker nudges displays once a minute so countdowns stay exact even
 // when no booking changes.
+// The tick goes straight to the publisher: nothing changed, so the cached
+// snapshot stays valid until its TTL.
 func (s *Service) SignageTick(ctx context.Context) {
-	s.emit(ctx, EvSignageChanged, map[string]any{"tick": true}, realtime.TopicSignage)
+	if s.events != nil {
+		s.events.Publish(ctx, realtime.Event{Type: EvSignageChanged, Data: map[string]any{"tick": true}, Topics: []string{realtime.TopicSignage}})
+	}
 }
