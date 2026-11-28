@@ -97,6 +97,27 @@ cd frontend && npm test && npm run lint && npm run build
 
 CI (GitHub Actions) runs all of the above, `govulncheck` and `npm audit`, plus a full `docker compose` smoke test on every push and PR.
 
+## Monitoring (Prometheus)
+
+`https://<domain>/metrics` serves Prometheus metrics to the IPs listed in `METRICS_ALLOWED_IPS` (addresses or CIDR ranges); anyone else gets `404`, and without the variable the endpoint does not exist. Set `METRICS_TOKEN` too: on Dokploy's shared network, another stack's container could reach nginx directly and forge its address.
+
+```yaml
+scrape_configs:
+  - job_name: crm-<client>
+    scheme: https
+    authorization: { credentials: <METRICS_TOKEN> }
+    static_configs: [{ targets: ["crm.example.org"] }]
+```
+
+| Metric | What it tells |
+| --- | --- |
+| `crm_http_requests_total{method,route,status}` | Traffic and errors per API route (route pattern, e.g. `/api/bookings/{id}`) |
+| `crm_http_request_duration_seconds{method,route}` | Latency histogram per route |
+| `crm_db_pool_{acquired,idle,total,max}_conns` | PostgreSQL pool usage (max 10) |
+| `crm_db_pool_empty_acquires_total`, `crm_db_pool_acquire_wait_seconds_total` | Requests that waited for a connection: the pool is too small |
+| `crm_websocket_clients` | Open live connections (staff, portal, signage screens) |
+| `go_*`, `process_*` | Go runtime (heap, GC, goroutines) and process CPU, memory, file descriptors |
+
 ## Git workflow & versioning
 
 See [CONTRIBUTING.md](CONTRIBUTING.md): work happens on `feat/*` / `fix/*` branches merged into `develop`, `main` (production, deployed manually in Dokploy) only after the owner validates, commits follow **Conventional Commits**, and **release-please** turns them into semantic versions (`v0.2.0`, `v1.0.0`…) with a generated CHANGELOG.

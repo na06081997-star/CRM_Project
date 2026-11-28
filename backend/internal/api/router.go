@@ -24,15 +24,17 @@ type Server struct {
 	hub      *realtime.Hub
 	files    storage.Store
 	version  string
+	metrics  *metrics
 }
 
 func NewServer(cfg *config.Config, svc *service.Service, hub *realtime.Hub, files storage.Store, version string) *Server {
-	return &Server{cfg: cfg, svc: svc, verifier: svc.Sessions(), hub: hub, files: files, version: version}
+	return &Server{cfg: cfg, svc: svc, verifier: svc.Sessions(), hub: hub, files: files, version: version,
+		metrics: newMetrics(svc.Store().PoolStat, hub.ConnectionCount)}
 }
 
 func (s *Server) Routes() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, recoverer, requestLogger, securityHeaders, cors(s.cfg.CORSOrigins))
+	r.Use(middleware.RequestID, recoverer, requestLogger, s.metrics.instrument, securityHeaders, cors(s.cfg.CORSOrigins))
 	r.Use(s.authenticate)
 
 	r.Get("/api/health", s.health)
@@ -195,7 +197,13 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/audit", s.listAudit)
 		})
 	})
-	return r
+
+	// /metrics sits outside the API router: no session, no request metrics of
+	// its own, only the whitelist (and token).
+	root := http.NewServeMux()
+	root.Handle("/metrics", metricsAccess(s.cfg.MetricsAllowed, s.cfg.MetricsToken)(s.metrics.handler()))
+	root.Handle("/", r)
+	return root
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {

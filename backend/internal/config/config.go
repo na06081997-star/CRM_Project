@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -60,6 +61,10 @@ type Config struct {
 	OpenSignPublicURL string // address signers open
 	OpenSignKeyFile   string
 	OpenSignEmail     string // the CRM's account inside OpenSign
+
+	// Prometheus (/metrics): served only to these client IPs; empty = off.
+	MetricsAllowed []netip.Prefix
+	MetricsToken   string // optional bearer token required on top of the whitelist
 }
 
 func (c *Config) IsProduction() bool { return c.Env == "production" }
@@ -168,6 +173,12 @@ func Load() (*Config, error) {
 		OpenSignKeyFile:   get("OPENSIGN_MASTER_KEY_FILE", "/run/opensign/master_key"),
 		OpenSignEmail:     strings.ToLower(os.Getenv("OPENSIGN_ACCOUNT_EMAIL")),
 	}
+	var metricsErr error
+	c.MetricsAllowed, metricsErr = parsePrefixes(os.Getenv("METRICS_ALLOWED_IPS"))
+	c.MetricsToken = os.Getenv("METRICS_TOKEN")
+	if metricsErr != nil {
+		return nil, metricsErr
+	}
 	if c.OpenSignEmail == "" {
 		c.OpenSignEmail = "crm@opensign.local"
 		if a, err := mail.ParseAddress(c.MailFrom); err == nil {
@@ -262,4 +273,25 @@ func list(key string) []string {
 		}
 	}
 	return out
+}
+
+// parsePrefixes reads a comma-separated list of IP addresses and CIDR ranges.
+func parsePrefixes(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(item); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(item)
+		if err != nil {
+			return nil, fmt.Errorf("METRICS_ALLOWED_IPS: %q is neither an IP address nor a CIDR range", item)
+		}
+		out = append(out, netip.PrefixFrom(a, a.BitLen()))
+	}
+	return out, nil
 }

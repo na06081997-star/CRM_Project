@@ -8,9 +8,10 @@ import (
 	"github.com/na06081997-star/CRM_Project/backend/internal/service"
 )
 
-// clientIP trusts only X-Real-Ip, which Traefik overwrites with the peer
-// address; the backend is never reachable without it. Other forwarding
-// headers can be forged by the client and are ignored.
+// clientIP trusts only X-Real-Ip, which nginx sets to the client address it
+// resolved from Traefik's X-Forwarded-For (real_ip module); the backend is
+// never reachable without nginx. Other forwarding headers can be forged by
+// the client and are ignored.
 func clientIP(r *http.Request) string {
 	if ip := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-Ip"))); ip != nil {
 		return ip.String()

@@ -123,7 +123,7 @@ If the account exists, its owner receives a personal, single-use link, valid 1 h
   - must not contain the username or the e-mail.
 
   Passwords are hashed with bcrypt, cost 12. A failed lookup still runs a bcrypt comparison, so timing does not reveal accounts.
-- **Client IP.** The rate limits use only `X-Real-Ip`, which Traefik overwrites. Forgeable forwarding headers are ignored.
+- **Client IP.** The rate limits use only `X-Real-Ip`. nginx sets it to the client address that Traefik appended to `X-Forwarded-For`, trusting that header only from Docker's private networks (`real_ip` module). Other forwarding headers are ignored.
 - **Logs.** Passwords, codes, tokens, full activation links and SMTP secrets never appear in logs. A test checks the log output.
 - **Session-opening routes.** Only `/api/auth/verify` opens a session, plus `/api/auth/dev-login` on demo instances; that route does not exist in password mode. Firebase sign-in was removed.
 - **Session cookie.** The session token is set as the `crm_session` cookie: `HttpOnly`, `SameSite=Lax`, `Secure` when `PUBLIC_URL` is `https://`. Scripts never see it, so an XSS cannot steal it, and it never travels in a URL (the WebSocket handshake carries the cookie; the server checks its `Origin`).
