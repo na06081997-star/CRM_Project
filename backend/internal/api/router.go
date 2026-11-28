@@ -41,9 +41,14 @@ func (s *Server) Routes() http.Handler {
 	r.Route("/api/public", func(r chi.Router) {
 		r.Get("/config", s.publicConfig)
 		r.Get("/signage", s.publicSignage)
-		r.Get("/files/{id}", s.downloadFile)
-		r.Get("/contracts/{token}", s.publicContract)
-		r.Post("/contracts/{token}/sign", s.signContract)
+		// Per-IP limits on the routes that take a secret in the URL: a
+		// signer opens a contract a few times, a display loads a few images.
+		r.With(newRateLimiter(300, time.Minute).middleware).Get("/files/{id}", s.downloadFile)
+		r.Group(func(r chi.Router) {
+			r.Use(newRateLimiter(30, time.Minute).middleware)
+			r.Get("/contracts/{token}", s.publicContract)
+			r.Post("/contracts/{token}/sign", s.signContract)
+		})
 	})
 	r.Get("/ws/signage", func(w http.ResponseWriter, r *http.Request) {
 		s.hub.Serve(w, r, []string{realtime.TopicSignage})
@@ -52,6 +57,8 @@ func (s *Server) Routes() http.Handler {
 	// Nothing else issues a session token.
 	r.Route("/api/auth", func(r chi.Router) {
 		r.Use(noStore)
+		r.Post("/logout", s.logout)
+		r.With(requireAuth).Post("/logout-all", s.logoutEverywhere)
 		if s.cfg.PasswordAuth() {
 			r.Post("/login", s.login)
 			r.Post("/verify", s.verifyCode)

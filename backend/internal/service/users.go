@@ -34,6 +34,15 @@ func (s *Service) ResolveIdentity(ctx context.Context, id auth.Identity) (domain
 	return u, nil
 }
 
+// RevokeOwnSessions signs the user out on every device.
+func (s *Service) RevokeOwnSessions(ctx context.Context, actor Actor) error {
+	if err := s.store.RevokeSessions(ctx, actor.User.ID); err != nil {
+		return err
+	}
+	s.audit(ctx, actor, "user", actor.User.ID, "logout_all", nil)
+	return nil
+}
+
 type UserInput struct {
 	Username  string      `json:"username"`
 	Email     string      `json:"email"`

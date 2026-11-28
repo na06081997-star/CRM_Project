@@ -1,11 +1,11 @@
 import { create } from 'zustand'
-import { api, setToken, setUnauthorizedHandler } from './api'
+import { api, setSignedIn, setUnauthorizedHandler } from './api'
 import type { Challenge, Me, PublicConfig, Role, SessionResponse, User } from './types'
 
 const STORAGE_KEY = 'crm.session'
 
+/** What the page shows; the session token itself is an HttpOnly cookie. */
 interface Session {
-  token: string
   user: User
   permissions: string[]
 }
@@ -22,7 +22,7 @@ interface AuthState {
   passwordLogin: (identifier: string, password: string) => Promise<Challenge>
   /** Step 2: the e-mailed code opens the session. */
   verifyCode: (challenge: string, code: string) => Promise<void>
-  logout: () => void
+  logout: () => Promise<void>
   refreshMe: () => Promise<void>
   setUser: (me: Me) => void
 }
@@ -47,8 +47,8 @@ function load(): Session | null {
 
 export const useAuth = create<AuthState>((set, get) => {
   const open = (res: SessionResponse) => {
-    const session = { token: res.token, user: res.user, permissions: res.permissions }
-    setToken(res.token)
+    const session = { user: res.user, permissions: res.permissions }
+    setSignedIn(true)
     persist(session)
     set({ session })
   }
@@ -60,14 +60,14 @@ export const useAuth = create<AuthState>((set, get) => {
     async init() {
       setUnauthorizedHandler(() => {
         persist(null)
-        setToken(null)
+        setSignedIn(false)
         set({ session: null })
       })
       const config = await api.get<PublicConfig>('/public/config').catch(() => null)
       set({ config })
       const saved = load()
       if (saved) {
-        setToken(saved.token)
+        setSignedIn(true)
         set({ session: saved })
         await get().refreshMe().catch(() => undefined)
       }
@@ -91,10 +91,11 @@ export const useAuth = create<AuthState>((set, get) => {
       open(await api.post<SessionResponse>('/auth/verify', { challenge, code }))
     },
 
-    logout() {
+    async logout() {
       persist(null)
-      setToken(null)
+      setSignedIn(false)
       set({ session: null })
+      await api.post('/auth/logout').catch(() => undefined)
     },
 
     async refreshMe() {

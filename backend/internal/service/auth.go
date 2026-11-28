@@ -66,7 +66,7 @@ type ChallengeResult struct {
 }
 
 type SessionResult struct {
-	Token       string          `json:"token"`
+	Token       string          `json:"-"` // sent as an HttpOnly cookie only
 	ExpiresAt   time.Time       `json:"expiresAt"`
 	User        domain.User     `json:"user"`
 	Permissions []domain.Action `json:"permissions"`

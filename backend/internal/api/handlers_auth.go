@@ -59,6 +59,9 @@ func (s *Server) verifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.svc.VerifyCode(r.Context(), reqInfo(r), in.Challenge, in.Code)
+	if err == nil {
+		err = s.openSession(w, res)
+	}
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -147,6 +150,21 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, map[string]any{"ok": true})
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	s.clearSession(w)
+	noContent(w)
+}
+
+// logoutEverywhere revokes every session of the user (other devices too).
+func (s *Server) logoutEverywhere(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.RevokeOwnSessions(r.Context(), mustActor(r)); err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.clearSession(w)
+	noContent(w)
 }
 
 // ── Administration ───────────────────────────────────────────

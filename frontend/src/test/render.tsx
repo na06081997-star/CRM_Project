@@ -3,7 +3,7 @@ import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
-import { setToken } from '@/lib/api'
+import { setSignedIn } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import type { Role, User } from '@/lib/types'
 
@@ -43,8 +43,8 @@ export function testUser(role: Role = 'super_admin', over: Partial<User> = {}): 
 
 /** Renders a page as a signed-in user, with fresh query cache and router. */
 export function renderPage(ui: ReactElement, { route = '/', role = 'super_admin' as Role, permissions = allPermissions } = {}) {
-  setToken('test-token')
-  useAuth.setState({ ready: true, session: { token: 'test-token', user: testUser(role), permissions }, config: null })
+  setSignedIn(true)
+  useAuth.setState({ ready: true, session: { user: testUser(role), permissions }, config: null })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>

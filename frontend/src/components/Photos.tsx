@@ -2,7 +2,7 @@ import clsx from 'clsx'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Camera, FileText, ImageOff, ImagePlus, Paperclip, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api, errorMessage, getToken, openFile } from '@/lib/api'
+import { api, errorMessage, openFile } from '@/lib/api'
 import type { Attachment } from '@/lib/types'
 import { toast } from './toast'
 import { Button, Modal, Spinner } from './ui'
@@ -330,8 +330,7 @@ export function Thumb({ id }: { id: string }) {
   useEffect(() => {
     let alive = true
     let made: string | null = null
-    const token = getToken()
-    fetch(`/api/files/${id}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    fetch(`/api/files/${id}`, { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
       .then((b) => {
         made = URL.createObjectURL(b)

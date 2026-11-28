@@ -60,6 +60,50 @@ func call(t *testing.T, srv *httptest.Server, method, path, bearer string, body 
 	return res.StatusCode, out, res.Header
 }
 
+type browserSession struct{ session, csrf *http.Cookie }
+
+func cookieSession(t *testing.T, hdr http.Header) browserSession {
+	t.Helper()
+	var b browserSession
+	for _, c := range (&http.Response{Header: hdr}).Cookies() {
+		switch c.Name {
+		case "crm_session":
+			b.session = c
+		case "crm_csrf":
+			b.csrf = c
+		}
+	}
+	if b.session == nil || b.csrf == nil {
+		t.Fatalf("expected the session and csrf cookies, got %v", hdr.Values("Set-Cookie"))
+	}
+	return b
+}
+
+// call sends what a browser sends: both cookies, and the CSRF header when the
+// page's own script makes the request.
+func (b browserSession) call(t *testing.T, srv *httptest.Server, method, path string, body any, withCSRF bool) (int, map[string]any, http.Header) {
+	t.Helper()
+	raw, _ := json.Marshal(body)
+	if body == nil {
+		raw = nil
+	}
+	req, _ := http.NewRequest(method, srv.URL+path, bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: b.session.Name, Value: b.session.Value})
+	req.AddCookie(&http.Cookie{Name: b.csrf.Name, Value: b.csrf.Value})
+	if withCSRF {
+		req.Header.Set("X-CSRF-Token", b.csrf.Value)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	out := map[string]any{}
+	json.NewDecoder(res.Body).Decode(&out) //nolint:errcheck
+	return res.StatusCode, out, res.Header
+}
+
 // The whole HTTP flow: no protected route opens before the e-mail code, the
 // demo routes do not exist, and nothing secret reaches the logs.
 func TestHTTPLoginFlow(t *testing.T) {
@@ -146,25 +190,45 @@ func TestHTTPLoginFlow(t *testing.T) {
 	if code != http.StatusUnprocessableEntity {
 		t.Fatalf("malformed code: %d %v", code, wrong)
 	}
-	code, sess, _ := call(t, srv, http.MethodPost, "/api/auth/verify", "", map[string]string{"challenge": handle, "code": otp})
-	if code != 200 || sess["token"] == nil {
+	code, sess, hdr := call(t, srv, http.MethodPost, "/api/auth/verify", "", map[string]string{"challenge": handle, "code": otp})
+	if code != 200 || sess["user"] == nil {
 		t.Fatalf("verify: %d %v", code, sess)
 	}
-	session := sess["token"].(string)
-	code, me, _ := call(t, srv, http.MethodGet, "/api/me", session, nil)
+	// The session lives in an HttpOnly cookie that scripts cannot read; the
+	// CSRF cookie is readable on purpose (double submit).
+	if _, has := sess["token"]; has {
+		t.Fatal("the session token must not reach JavaScript")
+	}
+	browser := cookieSession(t, hdr)
+	if c := browser.session; !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
+		t.Fatalf("session cookie flags: %+v", c)
+	}
+	if c := browser.csrf; c.HttpOnly || !c.Secure || c.Value == "" {
+		t.Fatalf("csrf cookie flags: %+v", c)
+	}
+	session := browser.session.Value
+	code, me, _ := browser.call(t, srv, http.MethodGet, "/api/me", nil, true)
 	if code != 200 || me["user"].(map[string]any)["role"] != string(domain.RoleSuperAdmin) {
 		t.Fatalf("me: %d %v", code, me)
 	}
 
 	// Admin metrics stay reachable for the super administrator.
-	if code, _, _ := call(t, srv, http.MethodGet, "/api/dashboard", session, nil); code != 200 {
+	if code, _, _ := browser.call(t, srv, http.MethodGet, "/api/dashboard", nil, true); code != 200 {
 		t.Fatalf("dashboard: %d", code)
 	}
+	invite := map[string]string{"username": "rakaz.one", "email": "rakaz.one@kehila-test.co.il", "fullName": "רכז אחד", "role": "coordinator"}
+	// A forged cross-site form carries the cookie but cannot read the CSRF one.
+	if code, _, _ := browser.call(t, srv, http.MethodPost, "/api/users/invite", invite, false); code != http.StatusForbidden {
+		t.Fatalf("change without the CSRF header: %d", code)
+	}
 	// Invite through the API and see the tracking columns.
-	code, invited, _ := call(t, srv, http.MethodPost, "/api/users/invite", session, map[string]string{
-		"username": "rakaz.one", "email": "rakaz.one@kehila-test.co.il", "fullName": "רכז אחד", "role": "coordinator"})
+	code, invited, _ := browser.call(t, srv, http.MethodPost, "/api/users/invite", invite, true)
 	if code != http.StatusCreated || invited["status"] != "pending" || invited["invitation"].(map[string]any)["status"] != "sent" {
 		t.Fatalf("invite: %d %v", code, invited)
+	}
+	// The session token never travels in a URL any more.
+	if code, _, _ := call(t, srv, http.MethodGet, "/ws?token="+session, "", nil); code != http.StatusUnauthorized {
+		t.Fatalf("websocket with the token in the query: %d", code)
 	}
 
 	// Forgot password: identical answers.
@@ -176,6 +240,22 @@ func TestHTTPLoginFlow(t *testing.T) {
 	svc.WaitBackground()
 	resetMail := smtp.Last(t, "boss@kehila-test.co.il")
 	resetToken := regexp.MustCompile(`/reset#([A-Za-z0-9_-]{43})`).FindStringSubmatch(resetMail.Text)[1]
+
+	// Logging out clears both cookies; "everywhere" revokes every session.
+	code, _, hdr = browser.call(t, srv, http.MethodPost, "/api/auth/logout", nil, true)
+	if cleared := cookieSession(t, hdr); code != http.StatusNoContent || cleared.session.MaxAge >= 0 || cleared.csrf.MaxAge >= 0 {
+		t.Fatalf("logout: %d %+v", code, hdr.Values("Set-Cookie"))
+	}
+	if code, _, _ := browser.call(t, srv, http.MethodPost, "/api/auth/logout-all", nil, true); code != http.StatusNoContent {
+		t.Fatalf("logout everywhere: %d", code)
+	}
+	if code, _, _ := browser.call(t, srv, http.MethodGet, "/api/me", nil, true); code != http.StatusUnauthorized {
+		t.Fatalf("a revoked session still opens /api/me: %d", code)
+	}
+	// A stale cookie never blocks signing in again.
+	if code, _, _ := browser.call(t, srv, http.MethodPost, "/api/auth/forgot", map[string]string{"identifier": "nobody"}, true); code != 200 {
+		t.Fatalf("auth route with a stale cookie: %d", code)
+	}
 
 	// Secrets never reach the logs.
 	out := logs.String()

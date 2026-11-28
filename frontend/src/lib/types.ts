@@ -48,7 +48,6 @@ export interface Challenge {
 }
 
 export interface SessionResponse {
-  token: string
   expiresAt: string
   user: User
   permissions: string[]

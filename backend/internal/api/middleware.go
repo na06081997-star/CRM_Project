@@ -2,10 +2,10 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -28,33 +28,36 @@ func mustActor(r *http.Request) service.Actor {
 	return a
 }
 
-func bearer(r *http.Request) string {
-	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
-		return strings.TrimPrefix(h, "Bearer ")
-	}
-	// Browsers cannot set headers on WebSocket handshakes.
-	if strings.HasPrefix(r.URL.Path, "/ws") {
-		return r.URL.Query().Get("token")
-	}
-	return ""
-}
-
-// authenticate resolves the bearer token to an Actor when present.
+// authenticate resolves the session (cookie, or bearer header for API
+// clients) to an Actor when present. A cookie that no longer opens a session
+// counts as no session, so it never blocks signing in again.
 func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tok := bearer(r)
+		tok, fromCookie := sessionToken(r)
 		if tok == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
 		id, err := s.verifier.Verify(r.Context(), tok)
 		if err != nil {
+			if fromCookie {
+				next.ServeHTTP(w, r)
+				return
+			}
 			fail(w, r, domain.ErrUnauthorized)
 			return
 		}
 		u, err := s.svc.ResolveIdentity(r.Context(), id)
 		if err != nil {
+			if fromCookie && (errors.Is(err, domain.ErrUnauthorized) || errors.Is(err, domain.ErrForbidden)) {
+				next.ServeHTTP(w, r)
+				return
+			}
 			fail(w, r, err)
+			return
+		}
+		if fromCookie && !csrfOK(r) {
+			fail(w, r, domain.ErrForbidden)
 			return
 		}
 		ctx := context.WithValue(r.Context(), actorKey, service.Actor{User: u})
@@ -117,7 +120,7 @@ func cors(origins []string) func(http.Handler) http.Handler {
 			if o := r.Header.Get("Origin"); o != "" && allowed[o] {
 				w.Header().Set("Access-Control-Allow-Origin", o)
 				w.Header().Set("Vary", "Origin")
-				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-CSRF-Token")
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 				if r.Method == http.MethodOptions {
 					w.WriteHeader(http.StatusNoContent)
