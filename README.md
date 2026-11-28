@@ -95,11 +95,11 @@ cd backend  && TEST_DATABASE_URL=postgres://…/crm_test go test -tags integrati
 cd frontend && npm test && npm run lint && npm run build
 ```
 
-CI (GitHub Actions) runs all of the above plus a full `docker compose` smoke test on every push and PR.
+CI (GitHub Actions) runs all of the above, `govulncheck` and `npm audit`, plus a full `docker compose` smoke test on every push and PR.
 
 ## Git workflow & versioning
 
-See [CONTRIBUTING.md](CONTRIBUTING.md): `main` is always deployable (Dokploy auto-deploys it), work happens on `feat/*` / `fix/*` branches, commits follow **Conventional Commits**, and **release-please** turns them into semantic versions (`v0.2.0`, `v1.0.0`…) with a generated CHANGELOG.
+See [CONTRIBUTING.md](CONTRIBUTING.md): work happens on `feat/*` / `fix/*` branches merged into `develop`, `main` (production, deployed manually in Dokploy) only after the owner validates, commits follow **Conventional Commits**, and **release-please** turns them into semantic versions (`v0.2.0`, `v1.0.0`…) with a generated CHANGELOG.
 
 ## Docs
 
