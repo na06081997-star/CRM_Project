@@ -1,0 +1,10 @@
+*
+!VERSION
+!backend/
+!.git/HEAD
+!.git/refs/heads/
+!.git/packed-refs
+backend/bin/
+backend/tmp/
+**/*.test
+**/coverage.out
