@@ -1,8 +1,0 @@
-bin/
-tmp/
-*.test
-coverage.out
-*_test.go
-**/*test/
-Dockerfile
-.dockerignore

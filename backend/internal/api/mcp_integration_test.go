@@ -23,6 +23,7 @@ import (
 	"github.com/na06081997-star/CRM_Project/backend/internal/mailer/mailtest"
 	"github.com/na06081997-star/CRM_Project/backend/internal/notify"
 	"github.com/na06081997-star/CRM_Project/backend/internal/realtime"
+	"github.com/na06081997-star/CRM_Project/backend/internal/release"
 	"github.com/na06081997-star/CRM_Project/backend/internal/service"
 	"github.com/na06081997-star/CRM_Project/backend/internal/storage"
 	"github.com/na06081997-star/CRM_Project/backend/internal/store"
@@ -121,7 +122,7 @@ func TestMCPEndpoint(t *testing.T) {
 	if err := svc.SeedDemo(ctx); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(api.NewServer(cfg, svc, realtime.NewHub(nil, nil), files, "test").Routes())
+	srv := httptest.NewServer(api.NewServer(cfg, svc, realtime.NewHub(nil, nil), files, release.Info{}).Routes())
 	t.Cleanup(srv.Close)
 
 	user := func(email string) service.Actor {

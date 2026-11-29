@@ -13,6 +13,7 @@ import (
 	"github.com/na06081997-star/CRM_Project/backend/internal/config"
 	"github.com/na06081997-star/CRM_Project/backend/internal/domain"
 	"github.com/na06081997-star/CRM_Project/backend/internal/realtime"
+	"github.com/na06081997-star/CRM_Project/backend/internal/release"
 	"github.com/na06081997-star/CRM_Project/backend/internal/service"
 	"github.com/na06081997-star/CRM_Project/backend/internal/storage"
 )
@@ -23,12 +24,12 @@ type Server struct {
 	verifier auth.Verifier
 	hub      *realtime.Hub
 	files    storage.Store
-	version  string
+	build    release.Info
 	metrics  *metrics
 }
 
-func NewServer(cfg *config.Config, svc *service.Service, hub *realtime.Hub, files storage.Store, version string) *Server {
-	return &Server{cfg: cfg, svc: svc, verifier: svc.Sessions(), hub: hub, files: files, version: version,
+func NewServer(cfg *config.Config, svc *service.Service, hub *realtime.Hub, files storage.Store, build release.Info) *Server {
+	return &Server{cfg: cfg, svc: svc, verifier: svc.Sessions(), hub: hub, files: files, build: build,
 		metrics: newMetrics(svc.Store().PoolStat, hub.ConnectionCount)}
 }
 
@@ -220,7 +221,8 @@ func (s *Server) Routes() http.Handler {
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	status := map[string]any{"status": "ok", "version": s.version, "time": time.Now()}
+	status := map[string]any{"status": "ok", "version": s.build.Version, "release": s.build.Release,
+		"ref": s.build.Ref, "sha": s.build.SHA, "channel": s.build.Channel, "builtAt": s.build.BuiltAt, "time": time.Now()}
 	if err := s.svc.Store().Ping(ctx); err != nil {
 		status["status"], status["db"] = "degraded", err.Error()
 		writeJSON(w, http.StatusServiceUnavailable, status)
@@ -247,7 +249,7 @@ func (s *Server) publicConfig(w http.ResponseWriter, r *http.Request) {
 		"passwordPolicy":   map[string]any{"minLength": 10, "maxBytes": 72},
 		"demoCodeRequired": s.cfg.AuthMode == "dev" && s.cfg.DemoAccessCode != "",
 		"timezone":         s.cfg.Location.String(),
-		"version":          s.version,
+		"version":          s.build.Version,
 	})
 }
 

@@ -116,7 +116,7 @@ func (s *Server) mcpDispatch(ctx context.Context, actor service.Actor, tok domai
 		return map[string]any{
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo":      map[string]any{"name": "crm-kehila", "title": "CRM קהילה+", "version": s.version},
+			"serverInfo":      map[string]any{"name": "crm-kehila", "title": "CRM קהילה+", "version": s.build.Version},
 			"instructions": fmt.Sprintf("CRM of a community center (Hebrew data). You act as %s (%s), token scope %q. "+
 				"Dates are ISO 8601; times are Asia/Jerusalem unless an offset is given. Every call is audited.",
 				actor.User.FullName, actor.User.Role, tok.Scope),

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, release-0.x]
   pull_request:
 
 concurrency:
@@ -44,6 +44,14 @@ jobs:
         run: go test -tags integration -count=1 -p 1 ./...
       - name: Known vulnerabilities (govulncheck)
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+  release-flow:
+    name: Release flow (hook + release.py)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: python3 -m unittest discover -s .claude/tests -v
 
   frontend:
     name: Frontend (React)

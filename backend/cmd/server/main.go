@@ -24,14 +24,20 @@ import (
 	"github.com/na06081997-star/CRM_Project/backend/internal/notify"
 	"github.com/na06081997-star/CRM_Project/backend/internal/opensign"
 	"github.com/na06081997-star/CRM_Project/backend/internal/realtime"
+	"github.com/na06081997-star/CRM_Project/backend/internal/release"
 	"github.com/na06081997-star/CRM_Project/backend/internal/service"
 	"github.com/na06081997-star/CRM_Project/backend/internal/storage"
 	"github.com/na06081997-star/CRM_Project/backend/internal/store"
 )
 
-// version tracks the release (bumped by release-please); a build can still
-// override it with -ldflags "-X main.version=…".
-var version = "0.1.0" // x-release-please-version
+// version tracks the release (release-please bumps it with VERSION); the
+// Dockerfile overrides it from VERSION and bakes in the branch and commit.
+var (
+	version = "0.1.0" // x-release-please-version
+	ref     = ""
+	sha     = ""
+	builtAt = ""
+)
 
 func main() {
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
@@ -156,9 +162,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	build := release.New(version, ref, sha, builtAt)
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           api.NewServer(cfg, svc, hub, files, version).Routes(),
+		Handler:           api.NewServer(cfg, svc, hub, files, build).Routes(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -170,7 +177,7 @@ func run() error {
 		svc.WaitBackground()
 	}()
 
-	slog.Info("server listening", "addr", cfg.HTTPAddr, "version", version, "auth", cfg.AuthMode, "env", cfg.Env,
+	slog.Info("server listening", "addr", cfg.HTTPAddr, "version", build.Label(), "auth", cfg.AuthMode, "env", cfg.Env,
 		"opensign", svc.OpenSignEnabled())
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
