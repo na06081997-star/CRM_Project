@@ -128,7 +128,7 @@ func TestManagersHearOfNewRequestsAndCancellationRequests(t *testing.T) {
 	room := hall(t, st)
 	outbox(svc)
 
-	start := time.Now().AddDate(0, 1, 3).Truncate(time.Hour)
+	start := localAt(svc, 104, 11)
 	req, err := svc.SubmitRequest(ctx, dana, RequestInput{RoomID: room.ID, Title: "יום הולדת", StartsAt: start,
 		EndsAt: start.Add(2 * time.Hour), Attendees: 20, Phone: "050-7777777", Route: "rental"})
 	if err != nil {
@@ -174,7 +174,7 @@ func TestBookerHearsOfManagerChanges(t *testing.T) {
 	room := hall(t, st)
 	outbox(svc)
 
-	start := time.Now().AddDate(0, 2, 1).Truncate(time.Hour)
+	start := localAt(svc, 105, 11)
 	price := 500.0
 	res, err := svc.CreateBooking(ctx, admin, BookingInput{RoomID: room.ID, Title: "בר מצווה", Type: domain.BookingRental,
 		Status: domain.StatusConfirmed, StartsAt: start, EndsAt: start.Add(3 * time.Hour), CustomerID: &golan.ID, Price: &price})
@@ -225,7 +225,7 @@ func TestBookingReminderMentionsBalanceOnce(t *testing.T) {
 	admin := actor(t, st, "shiri@matnas.local")
 	golan := customerNamed(t, st, "משפחת גולן")
 	room := hall(t, st)
-	start := time.Now().AddDate(0, 0, 10).Truncate(time.Hour)
+	start := localAt(svc, 106, 11)
 	price := 800.0
 	if _, err := svc.CreateBooking(ctx, admin, BookingInput{RoomID: room.ID, Title: "חתונה", Type: domain.BookingRental,
 		Status: domain.StatusConfirmed, StartsAt: start, EndsAt: start.Add(2 * time.Hour), CustomerID: &golan.ID, Price: &price}); err != nil {
@@ -293,7 +293,7 @@ func TestDailyDigestOfWaitingRequests(t *testing.T) {
 	ctx := context.Background()
 	dana := actor(t, st, "dana@example.com")
 	room := hall(t, st)
-	start := time.Now().AddDate(0, 1, 5).Truncate(time.Hour)
+	start := localAt(svc, 107, 11)
 	if _, err := svc.SubmitRequest(ctx, dana, RequestInput{RoomID: room.ID, Title: "ממתינה", StartsAt: start,
 		EndsAt: start.Add(time.Hour), Phone: "050-7777777", Route: "rental"}); err != nil {
 		t.Fatal(err)
