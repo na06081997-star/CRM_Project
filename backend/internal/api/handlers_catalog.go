@@ -357,3 +357,55 @@ func (s *Server) saveNotificationSettings(w http.ResponseWriter, r *http.Request
 	}
 	ok(w, list)
 }
+
+func (s *Server) sendPasswordReset(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	inv, err := s.svc.SendPasswordReset(r.Context(), mustActor(r), id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	ok(w, inv)
+}
+
+func (s *Server) listMCPTokens(w http.ResponseWriter, r *http.Request) {
+	listHandler(func(r *http.Request, a service.Actor) ([]domain.MCPToken, error) {
+		return s.svc.ListMCPTokens(r.Context(), a)
+	})(w, r)
+}
+
+func (s *Server) createMCPToken(w http.ResponseWriter, r *http.Request) {
+	var in service.MCPTokenInput
+	if err := decode(r, &in); err != nil {
+		fail(w, r, err)
+		return
+	}
+	tok, err := s.svc.CreateMCPToken(r.Context(), mustActor(r), in)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	created(w, tok)
+}
+
+func (s *Server) revokeMCPToken(w http.ResponseWriter, r *http.Request) {
+	deleteHandler(func(r *http.Request, a service.Actor, id uuid.UUID) error {
+		return s.svc.RevokeMCPToken(r.Context(), a, id)
+	})(w, r)
+}
+
+// myIP returns the address the server sees for this session, the one an MCP
+// allowlist is checked against.
+func (s *Server) myIP(w http.ResponseWriter, r *http.Request) {
+	if a := mustActor(r); !a.User.IsActive || a.User.Role != domain.RoleSuperAdmin {
+		fail(w, r, domain.ErrForbidden)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	ok(w, map[string]string{"ip": clientIP(r)})
+}

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   BarChart3,
   Bell,
+  Bot,
   Building2,
   CalendarDays,
   ClipboardList,
@@ -14,6 +15,7 @@ import {
   Monitor,
   Moon,
   Plus,
+  ScrollText,
   Search,
   Settings2,
   ShieldCheck,
@@ -97,6 +99,12 @@ export function AdminLayout() {
     { to: '/admin/reports', label: 'דוחות', icon: <BarChart3 />, perm: 'reports:view' },
     { to: '/admin/users', label: 'משתמשים והרשאות', icon: <ShieldCheck />, perm: 'users:manage' },
     { to: '/admin/settings', label: 'הגדרות מערכת', icon: <Settings2 />, perm: 'settings:manage' },
+    ...(user?.role === 'super_admin'
+      ? [
+          { to: '/admin/audit', label: 'יומן ביקורת', icon: <ScrollText /> },
+          { to: '/admin/mcp', label: 'גישת MCP', icon: <Bot /> },
+        ]
+      : []),
   ]
   const extra: NavItem[] = [
     { to: '/admin/tasks', label: 'משימות תפעול', icon: <ListChecks />, perm: 'tasks:manage', badge: tickets.data?.length },

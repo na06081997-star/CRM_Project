@@ -88,8 +88,8 @@ func (s *Store) Audit(ctx context.Context, actor *uuid.UUID, entity string, enti
 	if err != nil || data == nil {
 		raw = []byte("{}")
 	}
-	_, err = s.q.Exec(ctx, `INSERT INTO audit_log (actor_id, entity, entity_id, action, data) VALUES ($1, $2, $3, $4, $5)`,
-		actor, entity, entityID, action, raw)
+	_, err = s.q.Exec(ctx, `INSERT INTO audit_log (actor_id, entity, entity_id, action, data, mcp_token_id) VALUES ($1, $2, $3, $4, $5, $6)`,
+		actor, entity, entityID, action, raw, mcpTokenFrom(ctx))
 	return mapErr(err)
 }
 
@@ -106,17 +106,23 @@ func (s *Store) AuditMany(ctx context.Context, actor *uuid.UUID, entity, action 
 		}
 		raws[i] = string(raw)
 	}
-	_, err := s.q.Exec(ctx, `INSERT INTO audit_log (actor_id, entity, entity_id, action, data)
-		SELECT $1, $2, u.id, $3, u.data FROM unnest($4::uuid[], $5::jsonb[]) AS u(id, data)`,
-		actor, entity, action, ids, raws)
+	_, err := s.q.Exec(ctx, `INSERT INTO audit_log (actor_id, entity, entity_id, action, data, mcp_token_id)
+		SELECT $1, $2, u.id, $3, u.data, $6 FROM unnest($4::uuid[], $5::jsonb[]) AS u(id, data)`,
+		actor, entity, action, ids, raws, mcpTokenFrom(ctx))
 	return mapErr(err)
 }
 
 type AuditFilter struct {
-	Entity   string
-	EntityID *uuid.UUID
-	Before   time.Time
-	Limit    int
+	Entity     string
+	EntityID   *uuid.UUID
+	ActorID    *uuid.UUID
+	MCPTokenID *uuid.UUID
+	Source     string // "" | "user" | "mcp" | "system"
+	Action     string
+	From       time.Time
+	Before     time.Time
+	Limit      int
+	HideMCP    bool // leaves out MCP calls and tokens, which only the super admin sees
 }
 
 func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]domain.AuditEntry, error) {
@@ -127,6 +133,29 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]domain.AuditEnt
 	if f.EntityID != nil {
 		w.add("a.entity_id = $%d", *f.EntityID)
 	}
+	if f.ActorID != nil {
+		w.add("a.actor_id = $%d", *f.ActorID)
+	}
+	if f.MCPTokenID != nil {
+		w.add("a.mcp_token_id = $%d", *f.MCPTokenID)
+	}
+	if f.HideMCP {
+		w.raw("a.entity NOT IN ('mcp','mcp_token')")
+	}
+	switch f.Source {
+	case "mcp":
+		w.raw("a.mcp_token_id IS NOT NULL")
+	case "user":
+		w.raw("a.mcp_token_id IS NULL AND a.actor_id IS NOT NULL")
+	case "system":
+		w.raw("a.actor_id IS NULL")
+	}
+	if f.Action != "" {
+		w.add("a.action = $%d", f.Action)
+	}
+	if !f.From.IsZero() {
+		w.add("a.created_at >= $%d", f.From)
+	}
 	if !f.Before.IsZero() {
 		w.add("a.created_at < $%d", f.Before)
 	}
@@ -134,12 +163,12 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]domain.AuditEnt
 		f.Limit = 100
 	}
 	rows, err := s.q.Query(ctx, `
-		SELECT a.id, a.actor_id, u.full_name, a.entity, a.entity_id, a.action, a.data, a.created_at
-		FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id`+w.sql()+
-		` ORDER BY a.created_at DESC LIMIT `+w.next(f.Limit), w.args...)
+		SELECT a.id, a.actor_id, u.full_name, a.entity, a.entity_id, a.action, a.data, a.created_at, a.mcp_token_id, t.name
+		FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id LEFT JOIN mcp_tokens t ON t.id = a.mcp_token_id`+w.sql()+
+		` ORDER BY a.created_at DESC, a.id DESC LIMIT `+w.next(f.Limit), w.args...)
 	return collect(rows, err, func(r pgx.Row) (domain.AuditEntry, error) {
 		var e domain.AuditEntry
-		err := r.Scan(&e.ID, &e.ActorID, &e.ActorName, &e.Entity, &e.EntityID, &e.Action, &e.Data, &e.CreatedAt)
+		err := r.Scan(&e.ID, &e.ActorID, &e.ActorName, &e.Entity, &e.EntityID, &e.Action, &e.Data, &e.CreatedAt, &e.MCPTokenID, &e.MCPTokenName)
 		return e, err
 	})
 }

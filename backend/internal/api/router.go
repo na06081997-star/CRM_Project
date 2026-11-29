@@ -177,6 +177,13 @@ func (s *Server) Routes() http.Handler {
 				r.Post("/invite", s.inviteUser)
 				r.Put("/{id}", s.saveUser)
 				r.Post("/{id}/invite", s.resendInvitation)
+				r.Post("/{id}/password-reset", s.sendPasswordReset)
+			})
+			r.Route("/mcp-tokens", func(r chi.Router) {
+				r.Get("/", s.listMCPTokens)
+				r.Get("/my-ip", s.myIP)
+				r.Post("/", s.createMCPToken)
+				r.Delete("/{id}", s.revokeMCPToken)
 			})
 			r.Route("/signage", func(r chi.Router) {
 				r.Get("/screens", s.listScreens)
@@ -204,6 +211,8 @@ func (s *Server) Routes() http.Handler {
 	// its own, only the whitelist (and token).
 	root := http.NewServeMux()
 	root.Handle("/metrics", metricsAccess(s.cfg.MetricsAllowed, s.cfg.MetricsToken)(s.metrics.handler()))
+	// /mcp authenticates with its own tokens (per-token IP allowlist), never a session.
+	root.Handle("/mcp", s.mcpHandler())
 	root.Handle("/", r)
 	return root
 }

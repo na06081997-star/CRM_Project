@@ -255,8 +255,11 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 		if err := requireAny(a, domain.ActViewAudit, domain.ActViewPayments); err != nil {
 			return nil, err
 		}
+		q := r.URL.Query()
 		return s.svc.Store().ListAudit(r.Context(), store.AuditFilter{
-			Entity: r.URL.Query().Get("entity"), EntityID: qUUID(r, "entityId"), Before: qTime(r, "before"), Limit: qLimit(r, 100),
+			Entity: q.Get("entity"), EntityID: qUUID(r, "entityId"), ActorID: qUUID(r, "actorId"), MCPTokenID: qUUID(r, "mcpTokenId"),
+			Source: q.Get("source"), Action: q.Get("action"), From: qTime(r, "from"), Before: qTime(r, "before"), Limit: qLimit(r, 100),
+			HideMCP: !a.User.IsActive || a.User.Role != domain.RoleSuperAdmin,
 		})
 	})(w, r)
 }

@@ -4,6 +4,7 @@
 package domain
 
 import (
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
@@ -445,4 +446,33 @@ type AuditEntry struct {
 	Action    string         `json:"action"`
 	Data      map[string]any `json:"data"`
 	CreatedAt time.Time      `json:"createdAt"`
+	// Set when the action came through the MCP endpoint with this token.
+	MCPTokenID   *uuid.UUID `json:"mcpTokenId,omitempty"`
+	MCPTokenName *string    `json:"mcpTokenName,omitempty"`
+}
+
+type MCPScope string
+
+const (
+	MCPRead MCPScope = "read"
+	MCPFull MCPScope = "full"
+)
+
+// MCPToken lets an AI client act as UserID through /mcp, from AllowedIPs only.
+// Only its hash is stored; Prefix identifies it in lists.
+type MCPToken struct {
+	ID         uuid.UUID      `json:"id"`
+	Name       string         `json:"name"`
+	UserID     uuid.UUID      `json:"userId"`
+	UserName   string         `json:"userName"`
+	UserRole   Role           `json:"userRole"`
+	Scope      MCPScope       `json:"scope"`
+	Prefix     string         `json:"prefix"`
+	AllowedIPs []netip.Prefix `json:"allowedIps"`
+	CreatedBy  *uuid.UUID     `json:"createdBy"`
+	CreatedAt  time.Time      `json:"createdAt"`
+	ExpiresAt  *time.Time     `json:"expiresAt"`
+	LastUsedAt *time.Time     `json:"lastUsedAt"`
+	LastUsedIP *string        `json:"lastUsedIp"`
+	RevokedAt  *time.Time     `json:"revokedAt"`
 }

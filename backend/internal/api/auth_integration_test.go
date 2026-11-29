@@ -221,6 +221,10 @@ func TestHTTPLoginFlow(t *testing.T) {
 	if code != 200 || me["user"].(map[string]any)["role"] != string(domain.RoleSuperAdmin) {
 		t.Fatalf("me: %d %v", code, me)
 	}
+	// The address an MCP allowlist would see for this browser.
+	if code, ip, hdr := browser.call(t, srv, http.MethodGet, "/api/mcp-tokens/my-ip", nil, true); code != 200 || ip["ip"] != "127.0.0.1" || hdr.Get("Cache-Control") != "no-store" {
+		t.Fatalf("my ip: %d %v", code, ip)
+	}
 
 	// Admin metrics stay reachable for the super administrator.
 	if code, _, _ := browser.call(t, srv, http.MethodGet, "/api/dashboard", nil, true); code != 200 {
