@@ -48,4 +48,4 @@ Rules of thumb:
 
 ## CI
 
-GitHub Actions runs the same commands on every push to `develop` / `main` and on pull requests: gofmt, vet, unit tests, integration tests on PostgreSQL 16, type check, Vitest, build, and a Docker smoke test. A red CI blocks the merge.
+GitHub Actions runs the same commands on every push to `release-0.x` / `main` and on pull requests: gofmt, vet, unit tests, integration tests on PostgreSQL 16, type check, Vitest, build, and a Docker smoke test. A red CI blocks the merge.
