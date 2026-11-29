@@ -42,6 +42,19 @@ func (s *Store) CustomerByID(ctx context.Context, id uuid.UUID) (domain.Customer
 	return scanCustomer(s.q.QueryRow(ctx, customerSelect+` WHERE c.id = $1`, id))
 }
 
+func (s *Store) CustomersByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]domain.Customer, error) {
+	rows, err := s.q.Query(ctx, customerSelect+` WHERE c.id = ANY($1)`, ids)
+	list, err := collect(rows, err, scanCustomer)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]domain.Customer, len(list))
+	for _, c := range list {
+		out[c.ID] = c
+	}
+	return out, nil
+}
+
 func (s *Store) CustomerByUserID(ctx context.Context, userID uuid.UUID) (domain.Customer, error) {
 	return scanCustomer(s.q.QueryRow(ctx, customerSelect+` WHERE c.user_id = $1`, userID))
 }

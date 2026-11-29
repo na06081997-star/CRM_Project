@@ -469,6 +469,15 @@ export interface RoomAvailability {
   estimatedCost: number | null
 }
 
+export interface NotificationSetting {
+  key: string
+  group: string
+  label: string
+  audience: string
+  enabled: boolean
+  leadDays?: number
+}
+
 export interface Organization {
   name: string
   shortName: string

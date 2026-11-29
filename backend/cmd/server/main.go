@@ -199,6 +199,9 @@ func runScheduler(ctx context.Context, svc *service.Service) {
 			svc.MaterializeSchedules(ctx)
 			svc.PurgeAuth(ctx)
 			svc.PurgeNotifications(ctx)
+			svc.SendBookingReminders(ctx)
+			svc.SendContractReminders(ctx)
+			svc.SendRequestsDigest(ctx)
 		}
 	}
 }

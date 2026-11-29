@@ -46,6 +46,7 @@ type Service struct {
 	signSync sync.Mutex       // one OpenSign status sync at a time
 
 	signage signageCache
+	prefs   prefsCache
 }
 
 func New(cfg *config.Config, st *store.Store, events Publisher, n Notifier, files storage.Store) *Service {
@@ -121,13 +122,28 @@ func (s *Service) startOfDay(t time.Time) time.Time {
 
 // notifyUser sends a message to a user asynchronously and pushes it live.
 func (s *Service) notifyUser(u domain.User, subject, body string) {
+	s.notifyTo(notify.Recipient{UserID: &u.ID, Name: u.FullName, Email: u.Email}, subject, body)
+}
+
+// notifyIf sends a switchable notification to a user.
+func (s *Service) notifyIf(ctx context.Context, key string, u domain.User, subject, body string) {
+	if s.notifyOn(ctx, key) {
+		s.notifyUser(u, subject, body)
+	}
+}
+
+// notifyTo sends to any recipient; only account holders get the live push.
+func (s *Service) notifyTo(r notify.Recipient, subject, body string) {
+	s.bg.Add(1)
 	go func() {
+		defer s.bg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		r := notify.Recipient{UserID: &u.ID, Name: u.FullName, Email: u.Email}
 		if err := s.notify.Send(ctx, notify.Message{To: r, Subject: subject, Body: body}); err != nil {
-			slog.Warn("notification failed", "user", u.ID, "err", err)
+			slog.Warn("notification failed", "to", r.UserID, "err", err)
 		}
-		s.emit(ctx, EvNotification, map[string]string{"subject": subject, "body": body}, realtime.UserTopic(u.ID.String()))
+		if r.UserID != nil {
+			s.emit(ctx, EvNotification, map[string]string{"subject": subject, "body": body}, realtime.UserTopic(r.UserID.String()))
+		}
 	}()
 }

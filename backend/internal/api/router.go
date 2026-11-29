@@ -85,6 +85,8 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/me", s.me)
 			r.Put("/me", s.updateMe)
 			r.Put("/organization", s.saveOrganization)
+			r.Get("/notification-settings", s.notificationSettings)
+			r.Put("/notification-settings", s.saveNotificationSettings)
 			r.Get("/dashboard", s.dashboard)
 			r.Get("/reports", s.report)
 			r.Get("/availability", s.availability)

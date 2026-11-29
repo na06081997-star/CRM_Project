@@ -172,7 +172,8 @@ func (s *Store) UpdateBooking(ctx context.Context, b domain.Booking) (domain.Boo
 	tag, err := s.q.Exec(ctx, `
 		UPDATE bookings SET room_id = $2, title = $3, type = $4, status = $5, starts_at = $6, ends_at = $7,
 		       buffer_minutes = $8, activity_id = $9, coordinator_id = $10, customer_id = $11, attendees = $12,
-		       equipment = $13, price = $14, notes = $15, internal_notes = $16, tables_count = $17, chairs_count = $18
+		       equipment = $13, price = $14, notes = $15, internal_notes = $16, tables_count = $17, chairs_count = $18,
+		       reminder_sent_at = CASE WHEN starts_at = $6 THEN reminder_sent_at END
 		WHERE id = $1`,
 		b.ID, b.RoomID, b.Title, b.Type, b.Status, b.StartsAt, b.EndsAt, b.BufferMinutes, b.ActivityID,
 		b.CoordinatorID, b.CustomerID, b.Attendees, nonNil(b.Equipment), b.Price, b.Notes, b.InternalNotes, b.TablesCount, b.ChairsCount)

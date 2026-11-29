@@ -334,3 +334,26 @@ func (s *Server) saveOrganization(w http.ResponseWriter, r *http.Request) {
 	}
 	ok(w, o)
 }
+
+func (s *Server) notificationSettings(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.NotificationSettings(r.Context(), mustActor(r))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	ok(w, list)
+}
+
+func (s *Server) saveNotificationSettings(w http.ResponseWriter, r *http.Request) {
+	var in []service.NotificationSettingInput
+	if err := decode(r, &in); err != nil {
+		fail(w, r, err)
+		return
+	}
+	list, err := s.svc.SaveNotificationSettings(r.Context(), mustActor(r), in)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	ok(w, list)
+}

@@ -260,6 +260,7 @@ func (s *Service) CreateBooking(ctx context.Context, actor Actor, in BookingInpu
 		slog.Error("audit write failed", "entity", "booking", "action", "create", "err", err)
 	}
 	s.bookingChanged(ctx, "created", res.Created...)
+	s.notifyBookingCreated(ctx, res.Created)
 	return res, nil
 }
 
@@ -270,13 +271,14 @@ func (s *Service) UpdateBooking(ctx context.Context, actor Actor, id uuid.UUID, 
 	if err := in.normalize(); err != nil {
 		return domain.Booking{}, err
 	}
-	var updated domain.Booking
+	var before, updated domain.Booking
 	var dropped []domain.Task
 	err := s.store.InTx(ctx, func(tx *store.Store) error {
 		cur, err := tx.BookingByID(ctx, id)
 		if err != nil {
 			return err
 		}
+		before = cur
 		room, err := tx.RoomByID(ctx, in.RoomID)
 		if err != nil {
 			return err
@@ -319,6 +321,7 @@ func (s *Service) UpdateBooking(ctx context.Context, actor Actor, id uuid.UUID, 
 	s.bookingTasksCancelled(ctx, dropped)
 	s.audit(ctx, actor, "booking", id, "update", map[string]any{"title": updated.Title, "startsAt": updated.StartsAt, "status": updated.Status})
 	s.bookingChanged(ctx, "updated", updated)
+	s.notifyBookingUpdated(ctx, before, updated)
 	return updated, nil
 }
 
@@ -353,6 +356,12 @@ func (s *Service) CancelBooking(ctx context.Context, actor Actor, id uuid.UUID, 
 			return err
 		}
 	}
+	live := make([]domain.Booking, 0, len(targets))
+	for _, t := range targets {
+		if t.Status.Blocks() {
+			live = append(live, t)
+		}
+	}
 	var dropped []domain.Task
 	err = s.store.InTx(ctx, func(tx *store.Store) error {
 		dropped, err = cancelBookings(ctx, tx, targets)
@@ -367,6 +376,7 @@ func (s *Service) CancelBooking(ctx context.Context, actor Actor, id uuid.UUID, 
 		s.audit(ctx, actor, "booking", targets[i].ID, "cancel", map[string]any{"title": targets[i].Title})
 	}
 	s.bookingChanged(ctx, "cancelled", targets...)
+	s.notifyBookingsCancelled(ctx, live)
 	return nil
 }
 
@@ -435,7 +445,7 @@ func (s *Service) bookingTasksCancelled(ctx context.Context, tasks []domain.Task
 			continue
 		}
 		if u, ok := users[*t.AssigneeID]; ok {
-			s.notifyUser(u, "משימה בוטלה", fmt.Sprintf("ההזמנה בוטלה ולכן המשימה \"%s\" (%s) אינה נדרשת עוד.", t.Title, t.DueAt.In(s.loc).Format("02/01 15:04")))
+			s.notifyIf(ctx, NTaskCancelled, u, "משימה בוטלה", fmt.Sprintf("ההזמנה בוטלה ולכן המשימה \"%s\" (%s) אינה נדרשת עוד.", t.Title, t.DueAt.In(s.loc).Format("02/01 15:04")))
 		}
 	}
 }

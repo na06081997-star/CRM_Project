@@ -81,7 +81,7 @@ func (s *Service) ReportIssue(ctx context.Context, actor Actor, in IssueInput) (
 	if t.RoomName != nil {
 		where = " – " + *t.RoomName
 	}
-	s.notifyManagers(ctx, "פנייה חדשה לצוות התפעול", fmt.Sprintf("%s פתח/ה פנייה: %s%s\nיש לשבץ אותה לאיש צוות במסך משימות תפעול.", actor.User.FullName, t.Title, where))
+	s.notifyManagers(ctx, NIssueNew, "פנייה חדשה לצוות התפעול", fmt.Sprintf("%s פתח/ה פנייה: %s%s\nיש לשבץ אותה לאיש צוות במסך משימות תפעול.", actor.User.FullName, t.Title, where))
 	return t, nil
 }
 
@@ -120,13 +120,16 @@ func (s *Service) AssignTask(ctx context.Context, actor Actor, id uuid.UUID, ass
 				msg += " · " + *t.ReporterPhone
 			}
 		}
-		s.notifyUser(worker, "משימה חדשה", msg)
+		s.notifyIf(ctx, NTaskAssigned, worker, "משימה חדשה", msg)
 	}
 	return t, nil
 }
 
 // notifyManagers messages every active admin.
-func (s *Service) notifyManagers(ctx context.Context, subject, body string) {
+func (s *Service) notifyManagers(ctx context.Context, key, subject, body string) {
+	if !s.notifyOn(ctx, key) {
+		return
+	}
 	for _, role := range []string{string(domain.RoleAdmin), string(domain.RoleSuperAdmin)} {
 		users, err := s.store.ListUsers(ctx, store.UserFilter{Role: role})
 		if err != nil {
@@ -180,7 +183,7 @@ func (s *Service) SaveTask(ctx context.Context, actor Actor, t domain.Task) (dom
 	newAssignee := saved.AssigneeID != nil && (before == nil || *before != *saved.AssigneeID)
 	if newAssignee {
 		if u, err := s.store.UserByID(ctx, *saved.AssigneeID); err == nil {
-			s.notifyUser(u, "משימה חדשה", fmt.Sprintf("שובצה לך משימה: %s\nמועד: %s", saved.Title, saved.DueAt.In(s.loc).Format("02/01 15:04")))
+			s.notifyIf(ctx, NTaskAssigned, u, "משימה חדשה", fmt.Sprintf("שובצה לך משימה: %s\nמועד: %s", saved.Title, saved.DueAt.In(s.loc).Format("02/01 15:04")))
 		}
 	}
 	return saved, nil
@@ -215,7 +218,7 @@ func (s *Service) UpdateTaskStatus(ctx context.Context, actor Actor, id uuid.UUI
 			if t.CompletionNote != "" {
 				msg += "\n" + t.CompletionNote
 			}
-			s.notifyUser(u, "הפנייה שלך טופלה ✅", msg)
+			s.notifyIf(ctx, NIssueResolved, u, "הפנייה שלך טופלה ✅", msg)
 		}
 	}
 	return t, nil
@@ -320,6 +323,9 @@ func (s *Service) MaterializeSchedules(ctx context.Context) {
 
 // SendDueReminders notifies assignees of tasks starting within the lead time.
 func (s *Service) SendDueReminders(ctx context.Context) {
+	if !s.notifyOn(ctx, NTaskReminder) {
+		return
+	}
 	tasks, err := s.store.DueForReminder(ctx, s.now().Add(s.cfg.ReminderLead))
 	if err != nil {
 		slog.Error("scheduler: due reminders", "err", err)

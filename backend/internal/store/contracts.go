@@ -61,7 +61,8 @@ func (s *Store) CreateContract(ctx context.Context, c domain.Contract, createdBy
 
 // MarkContractSent records a (re)send and extends the link's validity.
 func (s *Store) MarkContractSent(ctx context.Context, id uuid.UUID, expires time.Time) error {
-	_, err := s.q.Exec(ctx, `UPDATE contracts SET sent_at = now(), expires_at = $2, updated_at = now() WHERE id = $1`, id, expires)
+	_, err := s.q.Exec(ctx, `UPDATE contracts SET sent_at = now(), expires_at = $2, reminder_sent_at = NULL, expiry_notified_at = NULL,
+		updated_at = now() WHERE id = $1`, id, expires)
 	return mapErr(err)
 }
 

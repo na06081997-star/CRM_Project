@@ -175,6 +175,13 @@ func (s *Service) SubmitRequest(ctx context.Context, actor Actor, in RequestInpu
 	}
 	s.audit(ctx, actor, "request", req.ID, "submit", map[string]any{"title": req.Title, "room": req.RoomName})
 	s.emit(ctx, EvRequestChanged, map[string]any{"action": "created", "id": req.ID}, realtime.TopicStaff)
+	who := req.ContactName
+	if who == "" {
+		who = actor.User.FullName
+	}
+	s.notifyManagers(ctx, NRequestNew, "בקשה חדשה להזמנה – "+req.Title,
+		fmt.Sprintf("%s ביקש/ה את %s בתאריך %s:\n%s\nלאישור או דחייה: מסך הזמנות ובקשות.",
+			who, req.RoomName, req.StartsAt.In(s.loc).Format("02/01/2006 15:04"), req.Title))
 	return req, nil
 }
 
@@ -338,9 +345,9 @@ func (s *Service) ReviewRequest(ctx context.Context, actor Actor, id uuid.UUID, 
 			if req.FinalPrice != nil && *req.FinalPrice > 0 {
 				msg += fmt.Sprintf("\nסכום לתשלום: ₪%.2f", *req.FinalPrice)
 			}
-			s.notifyUser(requester, "בקשתך אושרה ✅", msg)
+			s.notifyIf(ctx, NRequestReviewed, requester, "בקשתך אושרה ✅", msg)
 		} else {
-			s.notifyUser(requester, "עדכון לגבי בקשתך",
+			s.notifyIf(ctx, NRequestReviewed, requester, "עדכון לגבי בקשתך",
 				fmt.Sprintf("שלום %s,\nלצערנו בקשתך \"%s\" בתאריך %s לא אושרה.\nסיבה: %s", requester.FullName, req.Title, when, req.RejectionReason))
 		}
 	}
