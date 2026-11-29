@@ -165,7 +165,8 @@ func TestRequestApprovalFlowAndPayments(t *testing.T) {
 	admin := actor(t, st, "shiri@matnas.local")
 	user := actor(t, st, "dana@example.com")
 	room := hall(t, st)
-	start := time.Now().AddDate(0, 1, 0)
+	// The demo seed books weeks -3..+6 around today: stay past it so the slot is free whatever the date.
+	start := time.Now().AddDate(0, 3, 0)
 	start = time.Date(start.Year(), start.Month(), start.Day(), 18, 0, 0, 0, svc.loc)
 
 	req, err := svc.SubmitRequest(ctx, user, RequestInput{RoomID: room.ID, Title: "אירוסין", StartsAt: start, EndsAt: start.Add(3 * time.Hour), Attendees: 50})
@@ -312,7 +313,7 @@ func TestCoordinatorVisibilityAndActivityRoute(t *testing.T) {
 	}
 
 	// Activity-route request: no charge, only own requests visible.
-	start := time.Date(now.Year(), now.Month(), now.Day(), 10, 0, 0, 0, svc.loc).AddDate(0, 1, 0)
+	start := time.Date(now.Year(), now.Month(), now.Day(), 10, 0, 0, 0, svc.loc).AddDate(0, 3, 0)
 	room := hall(t, st)
 	req, err := svc.SubmitRequest(ctx, yoav, RequestInput{RoomID: room.ID, Title: "ערב הורים", Route: "activity", StartsAt: start, EndsAt: start.Add(2 * time.Hour), TablesCount: 10, ChairsCount: 100})
 	if err != nil || req.QuotedPrice != 0 || req.Route != "activity" {

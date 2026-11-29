@@ -23,6 +23,7 @@ import (
 	"github.com/na06081997-star/CRM_Project/backend/internal/mailer"
 	"github.com/na06081997-star/CRM_Project/backend/internal/mailer/mailtest"
 	"github.com/na06081997-star/CRM_Project/backend/internal/realtime"
+	"github.com/na06081997-star/CRM_Project/backend/internal/release"
 	"github.com/na06081997-star/CRM_Project/backend/internal/service"
 	"github.com/na06081997-star/CRM_Project/backend/internal/storage"
 	"github.com/na06081997-star/CRM_Project/backend/internal/store"
@@ -97,8 +98,15 @@ func TestHTTPLoginFlow(t *testing.T) {
 	if err := svc.BootstrapSuperAdmin(ctx); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(api.NewServer(cfg, svc, realtime.NewHub(nil, nil), files, "test").Routes())
+	build := release.New("0.2.0", "release-0.x", "0123456789abcdef", "2026-11-29T10:00:00Z")
+	srv := httptest.NewServer(api.NewServer(cfg, svc, realtime.NewHub(nil, nil), files, build).Routes())
 	t.Cleanup(srv.Close)
+
+	// The control plane reads the deployed version from /api/health.
+	if code, h, _ := call(t, srv, http.MethodGet, "/api/health", "", nil); code != 200 || h["version"] != "0.2.0" ||
+		h["ref"] != "release-0.x" || h["sha"] != "0123456789ab" || h["channel"] != "dev" || h["release"] != "" {
+		t.Fatalf("health: %d %v", code, h)
+	}
 
 	// Old session routes are gone in password mode.
 	for _, p := range []string{"/api/auth/dev-users", "/api/auth/dev-login"} {

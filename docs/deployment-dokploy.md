@@ -8,7 +8,7 @@ Internet ─► VPS (Ubuntu, ufw + fail2ban, key-only SSH)
                  ├─ Dokploy (panel) + its Traefik ── HTTPS (Let's Encrypt) for every app
                  ├─ Project "maaleramot"        (one project per client)
                  │     ├─ production  ◄── maaleramot.kehilaplus.com        (branch main)
-                 │     ├─ development ◄── dev.maaleramot.kehilaplus.com    (branch develop)
+                 │     ├─ development ◄── dev.maaleramot.kehilaplus.com    (branch release-0.x)
                  │     └─ demo        ◄── demo.maaleramot.kehilaplus.com   (branch demo/maaleramot)
                  │        each: frontend ◄── domain   backend · postgres · redis · garage (private network)
                  ├─ Project "<next client>"     → same repo, its own env files, domains, databases, files
@@ -26,12 +26,12 @@ Domain: `kehilaplus.com` (DNS at Hostinger). Each client gets a short slug (`maa
 | Dokploy environment | Branch | URL | Data / login |
 | --- | --- | --- | --- |
 | `production` | `main` | `<client>.kehilaplus.com` | real data, password + e-mail code (`AUTH_MODE=password`) |
-| `development` | `develop` | `dev.<client>.kehilaplus.com` | empty, Google login, same setup as production (the last check before production) |
+| `development` | `release-0.x` | `dev.<client>.kehilaplus.com` | empty, Google login, same setup as production (the last check before production) |
 | `demo` | `demo/<client>` | `demo.<client>.kehilaplus.com` | demo data, demo login behind `DEMO_ACCESS_CODE` |
 
 The Dokploy panel is `panel.kehilaplus.com`.
 
-Flow: work lands on `develop` → deploy **development** and check it → fast-forward `demo/<client>` to `develop` and deploy **demo** (demo and development always run the same code; only the data and login differ) → once validated, merge `develop` into `main` → deploy **production**.
+Flow (skill `release-flow`): work lands on `release-0.x` → deploy **development** and check it → fast-forward `demo/<client>` to `release-0.x` and deploy **demo** (demo and development always run the same code; only the data and login differ) → once validated, the owner merges the PR `release-0.x` → `main`, then release-please's release PR (tag `vX.Y.Z`) → deploy **production** and check `/api/health` (`"release":"vX.Y.Z","ref":"main"`).
 
 A demo database is only seeded when empty, so demo rows added by a newer seed have to be inserted into an existing demo database by hand.
 
@@ -43,7 +43,7 @@ The code is the same for every client; what differs lives in each environment's 
 2. **Logo**: add `frontend/public/brand/clients/<client>.png` and `<client>-mark.png` (or upload them later in הגדרות מערכת).
 3. **Dokploy**: create the project `<client>` with the environments `production`, `development` and `demo`, one compose service in each (step 3 below), with fresh secrets for each.
 4. **E-mail**: SMTP settings of the Hostinger mailbox `noreply@kehilaplus.com` (see [authentication.md](authentication.md)); test with `server mail-test`.
-5. Optional demo: `git branch demo/<client> develop && git push -u origin demo/<client>`.
+5. Optional demo: `git branch demo/<client> origin/release-0.x && git push -u origin demo/<client>`.
 
 ## 1. Prepare the VPS (once)
 
@@ -70,7 +70,7 @@ Docker-published ports bypass `ufw`, so once the panel has a domain, close **300
 ## 3. Deploy a client
 
 1. **Projects → Create project** `<client>` → **Create service → Compose**.
-   - Provider Git, repo `https://github.com/na06081997-star/CRM_Project.git`, branch `main` (`develop` / `demo/<client>` for the other environments), compose path `./docker-compose.yml`.
+   - Provider Git, repo `https://github.com/na06081997-star/CRM_Project.git`, branch `main` (`release-0.x` / `demo/<client>` for the other environments), compose path `./docker-compose.yml`.
    - **Auto Deploy** off.
 2. **Environment**: paste the client's production env (generate secrets with `openssl rand -hex 32`; keep the file outside git). Required:
    ```env
