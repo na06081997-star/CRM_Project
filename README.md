@@ -19,7 +19,11 @@
 | **צוות תפעול** | Mobile app for cleaners/technicians: today's tasks, "התחלתי" / "בוצע" with note, recurring schedules, automatic reminders |
 | **שילוט דיגיטלי** | Public lobby screen `/signage/<slug>`: each room's current activity, countdown, next event, upcoming list, rotating announcements with images — pushed live |
 
-Also: customers (with history & balances), coordinators workload, activities (חוגים), reports (by month / room / type / payment method), users & roles, settings, dark mode, Ctrl+K global search.
+| **יומן ביקורת** | Super admin only: who did what and when, across the whole system. Filter by source (users / MCP / system), user or MCP token; actions done by an AI assistant carry an `MCP · <token>` badge |
+| **גישת MCP** | Super admin only: connect AI assistants (Claude, ChatGPT…) to the CRM through MCP tokens. Each token acts as one user, from allowed IPs only — see [AI assistants (MCP)](#ai-assistants-mcp) |
+| **התראות** | Settings card: turn each e-mail notification on or off (19 types: requests, bookings, payments, contracts, issues, tasks) and set reminder lead times |
+
+Also: customers (with history & balances), coordinators workload, activities (חוגים), reports (by month / room / type / payment method), users & roles, settings, dark mode, Ctrl+K global search. On phones a bottom bar keeps the main pages one tap away; its raised **+** button opens the full menu and the quick actions.
 
 ## Roles
 
@@ -32,6 +36,36 @@ Also: customers (with history & balances), coordinators workload, activities (ח
 | **משתמש** (`user`) | `/portal` | Same workspace for paid rentals; the calendar shows only free / busy |
 
 A pending request never blocks a room; only approved bookings and maintenance blocks do. A cancellation request keeps the room blocked until the manager approves it. The public lobby screen (`/` → `/signage`) has a "כניסה למערכת" button; each user signs in with their own account and lands on their own area.
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![MCP tokens](docs/screenshots/mcp-tokens.png) | ![New MCP token](docs/screenshots/mcp-new-token.png) |
+| **גישת MCP**: tokens with scope, user, allowed IPs and last use | New token: user, read-only or full, allowed IPs with "הוסף את ה-IP שלי", expiry |
+| ![Audit journal](docs/screenshots/audit-journal.png) | ![Notification settings](docs/screenshots/notifications-settings.png) |
+| **יומן ביקורת**: users, MCP tokens and the system in one feed | **התראות**: each e-mail switchable, with lead times |
+| ![Contract e-mail](docs/screenshots/email-contract.png) | |
+| Contract e-mail: client logo, brand colour, one-tap button, "מופעל על ידי קהילה+" | |
+
+## AI assistants (MCP)
+
+The CRM is an [MCP](https://modelcontextprotocol.io) server at `https://<domain>/mcp` (Streamable HTTP, stateless JSON-RPC; protocol versions 2024-11-05 to 2025-11-25). AI clients connect with `Authorization: Bearer crmmcp_…`.
+
+- **Only the super admin** creates and revokes tokens (**גישת MCP**). The secret is shown once and only its SHA-256 is stored.
+- A token **acts as the user it is assigned to** and inherits exactly that user's permissions: a coordinator's token can never approve a request. A role change or a disabled account applies at once.
+- **Scope**: `read` (17 tools: dashboard, reports, requests and their analysis, bookings, availability, users, contracts, customers, rooms, payments, balances, tasks, audit) or `full` (31 tools: also approve / reject requests, create and cancel bookings, resolve cancellations, create coordinators, invite users, send a password-reset link by e-mail, enable / disable accounts, customers, payments, issues, tasks). `full` never adds rights the user does not have.
+- **IP allowlist per token** (addresses or CIDR, up to 50; `/0` refused). Any other address gets `401` and an audit entry `denied_ip`.
+- **Expiry** 30 / 90 / 365 days or none, browser `Origin` checked against `PUBLIC_URL`, 120 calls per minute, 1 MB bodies. An MCP token opens nothing in the regular `/api`.
+- **Audited**: every tool call (arguments, errors) and every change it causes are tagged with the token in the audit journal.
+
+## Audit journal
+
+Every write is recorded in `audit_log` (actor, entity, action, data, time, MCP token if any). The **יומן ביקורת** page (super admin) lists it newest first with infinite scroll and filters. Other roles allowed to read the log never see MCP activity.
+
+## E-mails
+
+All e-mails share one RTL layout: the client's logo and name in the header, its brand colour, a large button for the main action (sign a contract, choose a password…) with the same link written out underneath, and a "מופעל על ידי קהילה+" footer. Links inside the text are clickable. The logo comes from **מיתוג הארגון** (a relative path is served from `PUBLIC_URL`).
 
 ## Branding: our product vs. the client
 
@@ -53,14 +87,15 @@ Browser ─► Traefik ─► frontend (nginx: React SPA, proxies /api + /ws) �
                                                                           └─► Garage (S3 object storage)
 ```
 
-Only Traefik publishes a port; the backend, database, Redis and Garage live on the private Docker network.
+Only Traefik publishes a port; the backend, database, Redis and Garage live on the private Docker network. Every container runs `read_only`, `no-new-privileges`, `cap_drop: ALL`, with healthchecks, log rotation and CPU / memory limits sized for a shared VPS.
 
 | Layer | Stack |
 | --- | --- |
 | Frontend | React 18, TypeScript, Vite, Tailwind (RTL), TanStack Query, Zustand, date-fns (he) |
-| Backend | Go 1.23, chi, pgx, gorilla/websocket, go-redis, minio-go — `cmd/` → `api` (handlers) → `service` (use cases) → `store` (repositories), pure rules in `domain` |
+| Backend | Go 1.26, chi, pgx, gorilla/websocket, go-redis, minio-go — `cmd/` → `api` (handlers) → `service` (use cases) → `store` (repositories), pure rules in `domain` |
 | Data | PostgreSQL with a `btree_gist` **exclusion constraint** that makes overlapping bookings impossible at the database level (buffer included) |
-| Auth | Username/e-mail + password + 6-digit e-mail code, invitations by the super administrator (Hostinger SMTP), or a demo user picker |
+| Auth | Username/e-mail + password + 6-digit e-mail code, invitations by the super administrator (Hostinger SMTP), or a demo user picker. Session in an HttpOnly cookie with CSRF double submit; `Authorization: Bearer` for API clients; logout and "logout everywhere" |
+| Database migrations | Plain SQL files embedded in the binary (`backend/internal/db/migrations/NNNN_name.sql`), applied automatically at start-up, each in its own transaction, recorded in `schema_migrations`, with an advisory lock so several replicas can start together. Forward-only |
 | Contract signatures | Self-hosted OpenSign per environment (optional compose profile), signed PDFs archived in Garage — see [docs/opensign.md](docs/opensign.md) |
 | Notifications | E-mail only (Hostinger SMTP); paid channels (SMS…) quoted per client — see [docs/notifications.md](docs/notifications.md) |
 
@@ -128,4 +163,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md): work happens on `feat/*` / `fix/*` branc
 - [Deploying on Dokploy](docs/deployment-dokploy.md)
 - [Notifications & SMS options](docs/notifications.md)
 - [Contract signatures with OpenSign](docs/opensign.md)
+- [AI assistants (MCP)](#ai-assistants-mcp) and [audit journal](#audit-journal)
 - Original specs: [docs/specs](docs/specs)
