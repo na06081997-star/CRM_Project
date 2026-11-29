@@ -11,21 +11,27 @@ import (
 	"github.com/na06081997-star/CRM_Project/backend/internal/store"
 )
 
-func (s *Server) listBookings(w http.ResponseWriter, r *http.Request) {
+// bookingFilter reads the calendar filters shared by the list and the export.
+func bookingFilter(r *http.Request) store.BookingFilter {
 	f := store.BookingFilter{
 		From: qTime(r, "from"), To: qTime(r, "to"),
 		RoomIDs: qUUIDs(r, "roomIds"), BuildingID: qUUID(r, "buildingId"),
 		CoordinatorID: qUUID(r, "coordinatorId"), CustomerID: qUUID(r, "customerId"),
 		ActivityID: qUUID(r, "activityId"),
 		Types:      qList(r, "types"), Statuses: qList(r, "statuses"),
-		Search: r.URL.Query().Get("q"), Limit: qInt(r, "limit", 0),
+		Search: r.URL.Query().Get("q"), Limit: qLimit(r, 0),
 		CancelRequested: r.URL.Query().Get("cancelRequested") == "true",
+		Source:          r.URL.Query().Get("source"),
 	}
 	if f.From.IsZero() && f.To.IsZero() && f.Search == "" && f.CustomerID == nil && !f.CancelRequested {
 		f.From = time.Now().AddDate(0, 0, -7)
 		f.To = time.Now().AddDate(0, 0, 31)
 	}
-	list, err := s.svc.ListBookings(r.Context(), mustActor(r), f)
+	return f
+}
+
+func (s *Server) listBookings(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.ListBookings(r.Context(), mustActor(r), bookingFilter(r))
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -152,6 +158,11 @@ func (s *Server) checkBooking(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	if !mustActor(r).Can(domain.ActViewCalendar) {
+		for i := range conflicts { // others' bookings stay anonymous
+			conflicts[i].Title, conflicts[i].BookingID = "", uuid.Nil
+		}
+	}
 	if in.Type == "" {
 		in.Type = domain.BookingRental
 	}
@@ -160,14 +171,23 @@ func (s *Server) checkBooking(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	ok(w, map[string]any{"conflicts": conflicts, "quote": quote})
+	res := map[string]any{"conflicts": conflicts, "quote": quote}
+	if len(conflicts) > 0 {
+		// Free alternatives (same room other times, other rooms same time).
+		if slot, err := s.svc.CheckSlot(r.Context(), mustActor(r), service.SlotQuery{
+			RoomID: in.RoomID, StartsAt: in.StartsAt, EndsAt: in.EndsAt, ExcludeID: in.ExcludeID,
+		}); err == nil {
+			res["sameRoom"], res["otherRooms"] = slot.SameRoom, slot.OtherRooms
+		}
+	}
+	ok(w, res)
 }
 
 // ── Requests ─────────────────────────────────────────────────
 
 func (s *Server) listRequests(w http.ResponseWriter, r *http.Request) {
 	list, err := s.svc.ListRequests(r.Context(), mustActor(r), store.RequestFilter{
-		Status: r.URL.Query().Get("status"), Limit: qInt(r, "limit", 0), UserID: qUUID(r, "userId"),
+		Status: r.URL.Query().Get("status"), Limit: qLimit(r, 0), UserID: qUUID(r, "userId"),
 	})
 	if err != nil {
 		fail(w, r, err)

@@ -4,12 +4,14 @@
 
 | Branch | Purpose |
 | --- | --- |
-| `main` | Production. Always green, auto-deployed by Dokploy. Protected: PR + passing CI required. |
-| `feat/<topic>` | New features, branched from `main`. |
-| `fix/<topic>` | Bug fixes. |
+| `main` | Production. Changes only after the owner validates them on `develop`. Deploys are manual in Dokploy. Protected: PR + passing CI required. |
+| `develop` | Integration branch: every change lands here first. |
+| `demo/<client>` | Demo instance of a client, kept equal to `develop`. |
+| `feat/<topic>` | New features, branched from `develop`. |
+| `fix/<topic>` | Bug fixes, branched from `develop`. |
 | `chore/<topic>`, `docs/<topic>` | Tooling and documentation. |
 
-Open a PR into `main`; squash-merge with a Conventional Commit title.
+Open a PR into `develop`; squash-merge with a Conventional Commit title. `develop` goes to `main` through a PR once validated.
 
 ## Commit messages — Conventional Commits
 
@@ -33,9 +35,11 @@ It keeps a "release PR" open with the next version and CHANGELOG. Merging it cre
 
 ## Checklist before a PR
 
+Tests first: see [docs/tdd.md](docs/tdd.md).
+
 ```bash
-cd backend && gofmt -l . && go vet ./... && go test ./...
-cd frontend && npm run lint && npm test && npm run build
+scripts/test.sh        # gofmt, vet, Go unit + integration tests, type check, Vitest
+cd frontend && npm run build
 ```
 
 Never commit `.env` or any credential — configuration comes only from environment variables (see `.env.example`).

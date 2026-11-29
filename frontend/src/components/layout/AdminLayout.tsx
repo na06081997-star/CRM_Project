@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   BarChart3,
   Bell,
+  Bot,
   Building2,
   CalendarDays,
   ClipboardList,
@@ -13,10 +14,11 @@ import {
   Menu,
   Monitor,
   Moon,
+  Plus,
+  ScrollText,
   Search,
   Settings2,
   ShieldCheck,
-  Sparkles,
   Sun,
   UserCog,
   Users,
@@ -32,9 +34,10 @@ import { usePrefs } from '@/lib/prefs'
 import { useBuildings } from '@/lib/queries'
 import { useLiveInvalidation } from '@/lib/realtime'
 import type { BookingRequest, Notification, PaymentSummary } from '@/lib/types'
-import { Avatar, IconButton, Select } from '../ui'
+import { Avatar, Button, IconButton, Select } from '../ui'
 import { CommandPalette } from './CommandPalette'
 import { Logo, PoweredBy } from './Logo'
+import { BottomNav, DrawerAccount, type BottomNavItem } from './MobileNav'
 
 interface NavItem {
   to: string
@@ -61,6 +64,12 @@ export function AdminLayout() {
     queryFn: () => api.get<BookingRequest[]>('/requests', { status: 'pending' }),
     enabled: can('requests:review'),
   })
+  // Coordinator tickets waiting for a worker.
+  const tickets = useQuery({
+    queryKey: ['tasks', 'unassigned'],
+    queryFn: () => api.get<unknown[]>('/tasks', { unassigned: true, statuses: ['open'] }),
+    enabled: can('tasks:manage'),
+  })
   const pay = useQuery({
     queryKey: ['payments', 'summary'],
     queryFn: () => api.get<PaymentSummary>('/payments/summary'),
@@ -84,16 +93,21 @@ export function AdminLayout() {
     { to: '/admin/calendar', label: 'יומן הזמנות', icon: <CalendarDays />, perm: 'calendar:view' },
     { to: '/admin/bookings', label: 'הזמנות ובקשות', icon: <ClipboardList />, perm: 'requests:review', badge: pending.data?.length },
     { to: '/admin/rooms', label: 'חדרים ואולמות', icon: <Building2 />, perm: 'rooms:manage' },
-    { to: '/admin/activities', label: 'פעילויות', icon: <Sparkles />, perm: 'activities:manage' },
     { to: '/admin/customers', label: 'לקוחות', icon: <Users />, perm: 'customers:manage' },
-    { to: '/admin/coordinators', label: 'רכזים', icon: <UserCog />, perm: 'bookings:manage' },
+    { to: '/admin/coordinators', label: 'רכזים', icon: <UserCog />, perm: 'coordinators:manage' },
     { to: '/admin/payments', label: 'תשלומים', icon: <CreditCard />, perm: 'payments:view', badge: pay.data?.unpaidCount },
     { to: '/admin/reports', label: 'דוחות', icon: <BarChart3 />, perm: 'reports:view' },
     { to: '/admin/users', label: 'משתמשים והרשאות', icon: <ShieldCheck />, perm: 'users:manage' },
     { to: '/admin/settings', label: 'הגדרות מערכת', icon: <Settings2 />, perm: 'settings:manage' },
+    ...(user?.role === 'super_admin'
+      ? [
+          { to: '/admin/audit', label: 'יומן ביקורת', icon: <ScrollText /> },
+          { to: '/admin/mcp', label: 'גישת MCP', icon: <Bot /> },
+        ]
+      : []),
   ]
   const extra: NavItem[] = [
-    { to: '/admin/tasks', label: 'משימות תפעול', icon: <ListChecks />, perm: 'tasks:manage' },
+    { to: '/admin/tasks', label: 'משימות תפעול', icon: <ListChecks />, perm: 'tasks:manage', badge: tickets.data?.length },
     { to: '/admin/signage', label: 'שילוט דיגיטלי', icon: <Monitor />, perm: 'signage:manage' },
     { to: '/portal', label: 'פורטל רכזים (הדגמה)', icon: <UserCog />, perm: 'requests:review' },
     { to: '/staff', label: 'אפליקציית צוות', icon: <ListChecks />, perm: 'tasks:manage' },
@@ -141,6 +155,11 @@ export function AdminLayout() {
           </Select>
         </div>
       )}
+      {can('bookings:manage') && (
+        <Button icon={<Plus className="h-4 w-4" />} onClick={() => nav('/admin/calendar?new=1')}>
+          הזמנה חדשה
+        </Button>
+      )}
       <nav className="scroll-thin -mx-1 flex flex-1 flex-col gap-0.5 overflow-y-auto px-1">
         {renderNav(main)}
         <p className="mb-1 mt-5 px-3 text-[11px] font-semibold uppercase tracking-wide text-muted">מודולים נוספים</p>
@@ -150,14 +169,25 @@ export function AdminLayout() {
           {live ? 'מחובר בזמן אמת' : 'מתחבר…'} · פתיחת מסך לובי
         </a>
       </nav>
+      <DrawerAccount />
       <PoweredBy className="border-t border-line px-3 pt-3" />
     </div>
   )
 
+  const bottom: (BottomNavItem & { perm: string })[] = [
+    { to: '/admin', label: 'בקרה', icon: <LayoutGrid />, end: true, perm: 'dashboard:view' },
+    { to: '/admin/calendar', label: 'יומן', icon: <CalendarDays />, perm: 'calendar:view' },
+    { to: '/admin/calendar?new=1', label: 'הזמנה חדשה', icon: <Plus />, primary: true, perm: 'bookings:manage' },
+    { to: '/admin/bookings', label: 'בקשות', icon: <ClipboardList />, badge: pending.data?.length, perm: 'requests:review' },
+    { to: '/admin/payments', label: 'תשלומים', icon: <CreditCard />, badge: pay.data?.unpaidCount, perm: 'payments:view' },
+  ]
+
   return (
-    <div className="flex h-full">
+    // Phones scroll the page itself (natural scrolling, collapsing address
+    // bar); from lg the sidebar stays put and only <main> scrolls.
+    <div className="flex min-h-full lg:h-full">
       {/* Sidebar: right side in RTL */}
-      <aside className="hidden w-64 shrink-0 border-e border-line bg-surface lg:block">{sidebar}</aside>
+      <aside className="hidden w-64 shrink-0 border-e border-line bg-surface lg:block lg:h-full">{sidebar}</aside>
       {sidebarOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-slate-900/40" onClick={() => setSidebar(false)} />
@@ -167,19 +197,22 @@ export function AdminLayout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line bg-surface/85 px-4 backdrop-blur lg:px-6">
-          <IconButton label="תפריט" className="lg:hidden" onClick={() => setSidebar(true)}>
+          <IconButton label="תפריט" className="hidden sm:inline-flex lg:hidden" onClick={() => setSidebar(true)}>
             <Menu className="h-5 w-5" />
           </IconButton>
           <button
             onClick={() => setPalette(true)}
-            className="flex h-10 max-w-md flex-1 items-center gap-2 rounded-xl border border-line bg-subtle px-3 text-sm text-muted transition hover:border-brand/40"
+            className="flex h-10 min-w-0 max-w-md flex-1 items-center gap-2 rounded-xl border border-line bg-subtle px-3 text-sm text-muted transition hover:border-brand/40"
           >
             <Search className="h-4 w-4" />
-            <span className="flex-1 truncate text-start">חיפוש הזמנה, לקוח, חדר או טלפון…</span>
+            <span className="flex-1 truncate text-start">
+              <span className="sm:hidden">חיפוש…</span>
+              <span className="hidden sm:inline">חיפוש הזמנה, לקוח, חדר או טלפון…</span>
+            </span>
             <kbd className="hidden rounded-md border border-line bg-surface px-1.5 text-[10px] sm:inline">Ctrl K</kbd>
           </button>
           <div className="ms-auto flex items-center gap-1">
-            <IconButton label={theme === 'dark' ? 'מצב בהיר' : 'מצב כהה'} onClick={toggleTheme}>
+            <IconButton label={theme === 'dark' ? 'מצב בהיר' : 'מצב כהה'} className="hidden sm:inline-flex" onClick={toggleTheme}>
               {theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
             </IconButton>
             <NotificationsBell />
@@ -190,9 +223,12 @@ export function AdminLayout() {
                   <p className="text-sm font-semibold">{user.fullName}</p>
                   <p className="text-xs text-muted">{roleLabel[user.role]}</p>
                 </div>
-                <Avatar name={user.fullName} color={user.avatarColor} />
+                <button className="rounded-full" onClick={() => setSidebar(true)} aria-label="חשבון ותפריט">
+                  <Avatar name={user.fullName} color={user.avatarColor} />
+                </button>
                 <IconButton
                   label="התנתקות"
+                  className="hidden sm:inline-flex"
                   onClick={async () => {
                     await logout()
                     nav('/login')
@@ -204,12 +240,13 @@ export function AdminLayout() {
             )}
           </div>
         </header>
-        <main className="scroll-thin flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1600px] p-4 lg:p-6">
+        <main className="scroll-thin flex-1 lg:overflow-y-auto">
+          <div className="mx-auto w-full max-w-[1600px] p-4 pb-24 lg:p-6">
             <Outlet />
           </div>
         </main>
       </div>
+      <BottomNav items={bottom.filter((i) => can(i.perm))} onMore={() => setSidebar(true)} />
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
     </div>
   )

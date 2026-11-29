@@ -6,17 +6,59 @@ export type PaymentMethod = 'bank_transfer' | 'check' | 'cash' | 'credit_card'
 export type TaskStatus = 'open' | 'in_progress' | 'done' | 'cancelled'
 export type ID = string
 
+export type AccountStatus = 'pending' | 'active' | 'disabled'
+
+export interface Invitation {
+  sentAt: string | null
+  createdAt: string
+  expiresAt: string
+  usedAt: string | null
+  status: 'sent' | 'failed' | 'expired' | 'used' | 'revoked'
+  deliveryError: string | null
+}
+
 export interface User {
   id: ID
+  username: string
   email: string
   fullName: string
   phone: string | null
   role: Role
   staffKind: string | null
-  telegramChatId: string | null
   avatarColor: string
   isActive: boolean
   createdAt: string
+  status: AccountStatus
+  hasPassword: boolean
+  activatedAt: string | null
+  firstLoginAt: string | null
+  lastLoginAt: string | null
+  loginHistoryKnown: boolean
+  invitation?: Invitation
+}
+
+/** Step 2 of a login: the code was e-mailed. */
+export interface Challenge {
+  challenge: string
+  email: string
+  sent: boolean
+  resendIn: number
+  codeTtl: number
+  flow: 'activation' | 'login'
+}
+
+export interface SessionResponse {
+  expiresAt: string
+  user: User
+  permissions: string[]
+}
+
+export interface LinkInfo {
+  status: 'valid' | 'expired' | 'used' | 'replaced' | 'disabled'
+  username?: string
+  fullName?: string
+  email?: string
+  expiresAt: string
 }
 
 export interface Me {
@@ -131,6 +173,10 @@ export interface BookingRequest {
   activityId: ID | null
   tablesCount: number
   chairsCount: number
+  /** Weekly activity (חוג) repeating until this date. */
+  repeatUntil: string | null
+  approvedCount?: number
+  skippedDates?: string[]
   title: string
   eventKind: string
   startsAt: string
@@ -199,9 +245,14 @@ export interface Task {
   completedAt: string | null
   completionNote: string
   reminderSentAt: string | null
+  /** Set on tickets opened by a coordinator. */
+  reportedBy: ID | null
   createdAt: string
   roomName: string | null
   assigneeName: string | null
+  reporterName: string | null
+  reporterPhone: string | null
+  bookingTitle: string | null
 }
 
 export interface TaskSchedule {
@@ -222,6 +273,62 @@ export interface Conflict {
   startsAt: string
   endsAt: string
   reason: 'overlap' | 'buffer' | 'maintenance'
+}
+
+export interface Occurrence {
+  startsAt: string
+  endsAt: string
+  free: boolean
+}
+
+export interface RoomOption {
+  roomId: ID
+  roomName: string
+  buildingName: string
+  capacity: number
+}
+
+/** Answer of POST /availability/check: is the slot free, and what else is. */
+export interface SlotCheck {
+  free: boolean
+  conflicts: Conflict[]
+  outsideHours: boolean
+  hours: string
+  inPast: boolean
+  bufferMinutes: number
+  sameRoom: { start: string; end: string }[] | null
+  otherRooms: RoomOption[] | null
+  occurrences?: Occurrence[]
+}
+
+export interface Contract {
+  id: ID
+  userId: ID
+  title: string
+  body: string
+  method: 'digital' | 'scan'
+  status: 'pending' | 'signed' | 'cancelled'
+  expiresAt: string
+  sentAt: string | null
+  signedName: string
+  signedAt: string | null
+  createdAt: string
+  userName: string
+  userEmail: string
+  userPhone: string | null
+  /** opensign: signed as a PDF in OpenSign; builtin: signature pad on the CRM page. */
+  provider?: 'opensign' | 'builtin'
+}
+
+export interface PublicContract {
+  title: string
+  body: string
+  status: 'pending' | 'signed' | 'cancelled' | 'expired'
+  name: string
+  signedAt: string | null
+  expiresAt: string
+  /** OpenSign document to sign (absent: built-in signature on the page). */
+  signUrl?: string
 }
 
 export interface PriceQuote {
@@ -337,12 +444,37 @@ export interface Notification {
 
 export interface AuditEntry {
   id: number
+  actorId?: ID | null
   actorName: string | null
   entity: string
   entityId: ID | null
   action: string
   data: Record<string, unknown>
   createdAt: string
+  mcpTokenId?: ID
+  mcpTokenName?: string
+}
+
+export type MCPScope = 'read' | 'full'
+
+export interface MCPToken {
+  id: ID
+  name: string
+  userId: ID
+  userName: string
+  userRole: Role
+  scope: MCPScope
+  prefix: string
+  allowedIps: string[]
+  createdAt: string
+  expiresAt: string | null
+  lastUsedAt: string | null
+  lastUsedIp: string | null
+  revokedAt: string | null
+}
+
+export interface MCPTokenCreated extends MCPToken {
+  token: string
 }
 
 export interface Attachment {
@@ -362,6 +494,15 @@ export interface RoomAvailability {
   estimatedCost: number | null
 }
 
+export interface NotificationSetting {
+  key: string
+  group: string
+  label: string
+  audience: string
+  enabled: boolean
+  leadDays?: number
+}
+
 export interface Organization {
   name: string
   shortName: string
@@ -379,10 +520,11 @@ export interface Organization {
 export interface PublicConfig {
   appName: string
   organization: Organization
-  authMode: 'dev' | 'firebase'
+  authMode: 'dev' | 'password'
+  demoCodeRequired?: boolean
+  passwordPolicy?: { minLength: number; maxBytes: number }
   timezone: string
   version: string
-  firebase: { apiKey: string; authDomain: string; projectId: string; appId: string }
 }
 
 /** Occupied period in the coordinator availability calendar. */

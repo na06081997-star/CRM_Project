@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { getToken } from './api'
 import { useAuth } from './auth'
 
 export interface RealtimeEvent {
@@ -29,9 +28,8 @@ export function useSocket(path: '/ws' | '/ws/signage', onEvent: Listener, enable
 
     const connect = () => {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-      const token = path === '/ws' ? getToken() : null
-      const url = `${proto}://${location.host}${path}${token ? `?token=${encodeURIComponent(token)}` : ''}`
-      ws = new WebSocket(url)
+      // The handshake carries the session cookie; the server checks the Origin.
+      ws = new WebSocket(`${proto}://${location.host}${path}`)
       ws.onopen = () => {
         retry = 0
         setConnected(true)
@@ -65,8 +63,9 @@ export function useSocket(path: '/ws' | '/ws/signage', onEvent: Listener, enable
 const invalidations: Record<string, string[][]> = {
   'booking.changed': [['bookings'], ['dashboard'], ['availability'], ['balances'], ['reports']],
   'request.changed': [['requests'], ['dashboard']],
-  'payment.changed': [['payments'], ['balances'], ['dashboard'], ['bookings']],
+  'payment.changed': [['payments'], ['balances'], ['dashboard'], ['bookings'], ['billing']],
   'task.changed': [['tasks'], ['dashboard']],
+  'user.changed': [['users'], ['contracts']],
   notification: [['notifications']],
 }
 

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/na06081997-star/CRM_Project/backend/internal/config"
 	"github.com/na06081997-star/CRM_Project/backend/internal/db"
@@ -39,12 +40,26 @@ func (r *recNotifier) Send(_ context.Context, m notify.Message) error {
 
 func setup(t *testing.T) (*Service, *store.Store) {
 	t.Helper()
+	svc, st, _ := setupCounted(t)
+	return svc, st
+}
+
+// setupCounted also returns a counter of the SQL statements sent, to pin the
+// number of round trips of a use case (no query per row in a loop).
+func setupCounted(t *testing.T) (*Service, *store.Store, *queryCounter) {
+	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
 	ctx := context.Background()
-	pool, err := db.Connect(ctx, url)
+	pcfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter := &queryCounter{}
+	pcfg.ConnConfig.Tracer = counter
+	pool, err := pgxpool.NewWithConfig(ctx, pcfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +78,7 @@ func setup(t *testing.T) (*Service, *store.Store) {
 	if err := svc.SeedDemo(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return svc, st
+	return svc, st, counter
 }
 
 func actor(t *testing.T, st *store.Store, email string) Actor {
@@ -80,7 +95,7 @@ func hall(t *testing.T, st *store.Store) domain.Room {
 		t.Fatal(err)
 	}
 	for _, r := range rooms {
-		if r.Name == "אולם אירועים" {
+		if r.Name == "לובי" {
 			return r
 		}
 	}
@@ -91,7 +106,7 @@ func hall(t *testing.T, st *store.Store) domain.Room {
 func TestBookingConflictsAndSeries(t *testing.T) {
 	svc, st := setup(t)
 	ctx := context.Background()
-	admin := actor(t, st, "maya@matnas.local")
+	admin := actor(t, st, "shiri@matnas.local")
 	room := hall(t, st)
 	start := time.Now().AddDate(0, 2, 0).Truncate(time.Hour)
 
@@ -133,7 +148,7 @@ func TestBookingConflictsAndSeries(t *testing.T) {
 func TestConcurrentBookingsNeverOverlap(t *testing.T) {
 	svc, st := setup(t)
 	ctx := context.Background()
-	admin := actor(t, st, "maya@matnas.local")
+	admin := actor(t, st, "shiri@matnas.local")
 	room := hall(t, st)
 	start := time.Now().AddDate(0, 3, 0).Truncate(time.Hour)
 
@@ -162,11 +177,23 @@ func TestConcurrentBookingsNeverOverlap(t *testing.T) {
 func TestRequestApprovalFlowAndPayments(t *testing.T) {
 	svc, st := setup(t)
 	ctx := context.Background()
-	admin := actor(t, st, "maya@matnas.local")
+	admin := actor(t, st, "shiri@matnas.local")
 	user := actor(t, st, "dana@example.com")
 	room := hall(t, st)
-	start := time.Now().AddDate(0, 1, 0)
+	// The demo seed books weeks -3..+6 around today: stay past it so the slot is free whatever the date.
+	start := time.Now().AddDate(0, 3, 0)
 	start = time.Date(start.Year(), start.Month(), start.Day(), 18, 0, 0, 0, svc.loc)
+	// The demo data has weekly evening activities: take the first free evening.
+	for {
+		c, err := svc.CheckConflicts(ctx, room.ID, start, start.Add(3*time.Hour), uuid.Nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c) == 0 {
+			break
+		}
+		start = start.AddDate(0, 0, 1)
+	}
 
 	req, err := svc.SubmitRequest(ctx, user, RequestInput{RoomID: room.ID, Title: "אירוסין", StartsAt: start, EndsAt: start.Add(3 * time.Hour), Attendees: 50})
 	if err != nil {
@@ -250,7 +277,7 @@ func TestSignageAndDashboard(t *testing.T) {
 	if _, err := svc.Signage(ctx, "nope"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("unknown screen should 404: %v", err)
 	}
-	d, err := svc.Dashboard(ctx, actor(t, st, "maya@matnas.local"), nil)
+	d, err := svc.Dashboard(ctx, actor(t, st, "shiri@matnas.local"), nil)
 	if err != nil || len(d.Week) != 7 || d.PendingRequests != 4 {
 		t.Fatalf("dashboard: %v %+v", err, d)
 	}
@@ -262,9 +289,9 @@ func TestSignageAndDashboard(t *testing.T) {
 func TestCoordinatorVisibilityAndActivityRoute(t *testing.T) {
 	svc, st := setup(t)
 	ctx := context.Background()
-	yoav := actor(t, st, "yoav@matnas.local")
-	rotem := actor(t, st, "rotem@matnas.local")
-	admin := actor(t, st, "maya@matnas.local")
+	yoav := actor(t, st, "yosef@matnas.local")
+	rotem := actor(t, st, "michael@matnas.local")
+	admin := actor(t, st, "shiri@matnas.local")
 	now := time.Now()
 
 	// Coordinators cannot open the admin views.
@@ -312,7 +339,7 @@ func TestCoordinatorVisibilityAndActivityRoute(t *testing.T) {
 	}
 
 	// Activity-route request: no charge, only own requests visible.
-	start := time.Date(now.Year(), now.Month(), now.Day(), 10, 0, 0, 0, svc.loc).AddDate(0, 1, 0)
+	start := time.Date(now.Year(), now.Month(), now.Day(), 10, 0, 0, 0, svc.loc).AddDate(0, 3, 0)
 	room := hall(t, st)
 	req, err := svc.SubmitRequest(ctx, yoav, RequestInput{RoomID: room.ID, Title: "ערב הורים", Route: "activity", StartsAt: start, EndsAt: start.Add(2 * time.Hour), TablesCount: 10, ChairsCount: 100})
 	if err != nil || req.QuotedPrice != 0 || req.Route != "activity" {
@@ -365,10 +392,10 @@ func TestOrganizationBranding(t *testing.T) {
 		t.Fatalf("demo organization not seeded: %v %+v", err, org)
 	}
 	org.Name, org.BrandColor = "מתנ״ס חדש", "#1d4ed8"
-	if _, err := svc.SaveOrganization(ctx, actor(t, st, "maya@matnas.local"), org); !errors.Is(err, domain.ErrForbidden) {
+	if _, err := svc.SaveOrganization(ctx, actor(t, st, "shiri@matnas.local"), org); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("a manager must not rebrand the system: %v", err)
 	}
-	owner := actor(t, st, "owner@matnas.local")
+	owner := actor(t, st, "matanya@matnas.local")
 	bad := org
 	bad.LogoURL, bad.BrandColor = "javascript:alert(1)", "red"
 	var ve *domain.ValidationError
@@ -379,7 +406,7 @@ func TestOrganizationBranding(t *testing.T) {
 	if err != nil || saved.Name != "מתנ״ס חדש" || saved.BrandColor != "#1d4ed8" {
 		t.Fatalf("save: %v %+v", err, saved)
 	}
-	if _, err := svc.Upload(ctx, actor(t, st, "yoav@matnas.local"), "organization", OrganizationEntityID, "x.png", "image/png", nil, 10); !errors.Is(err, domain.ErrForbidden) {
+	if _, err := svc.Upload(ctx, actor(t, st, "yosef@matnas.local"), "organization", OrganizationEntityID, "x.png", "image/png", nil, 10); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("coordinators must not upload client logos: %v", err)
 	}
 }

@@ -1,10 +1,11 @@
 import clsx from 'clsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CalendarDays, CreditCard, HelpCircle, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu, Moon, Plus, Search, Sparkles, Sun, X } from 'lucide-react'
+import { CalendarDays, CreditCard, HelpCircle, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu, Moon, Plus, Search, Sparkles, Sun, Wrench, X } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { NotificationsBell } from '@/components/layout/AdminLayout'
 import { Logo, PoweredBy } from '@/components/layout/Logo'
+import { BottomNav, DrawerAccount } from '@/components/layout/MobileNav'
 import { toast } from '@/components/toast'
 import { Avatar, Button, IconButton } from '@/components/ui'
 import { api } from '@/lib/api'
@@ -55,6 +56,7 @@ export function PortalLayout() {
       qc.invalidateQueries({ queryKey: ['bookings'] })
     }
     if (ev.type === 'payment.changed') qc.invalidateQueries({ queryKey: ['balances'] })
+    if (ev.type === 'task.changed') qc.invalidateQueries({ queryKey: ['tasks'] })
     if (ev.type === 'notification') {
       qc.invalidateQueries({ queryKey: ['notifications'] })
       const d = ev.data as { subject?: string }
@@ -69,7 +71,8 @@ export function PortalLayout() {
     { to: '/portal/search', label: 'חיפוש חלל', icon: <Search /> },
     { to: '/portal/requests', label: 'הבקשות שלי', icon: <ListChecks />, badge: pending },
     { to: '/portal/bookings', label: coordinator ? 'הפעילויות שלי' : 'ההזמנות שלי', icon: <Sparkles /> },
-    { to: '/portal/payments', label: 'תשלומים', icon: <CreditCard />, badge: balances.length },
+    { to: '/portal/issues', label: 'פניות לצוות התפעול', icon: <Wrench />, show: can('issues:report') },
+    { to: '/portal/payments', label: 'תשלומים', icon: <CreditCard />, badge: balances.length, show: !coordinator || balances.length > 0 },
     { to: '/portal/help', label: 'עזרה ויצירת קשר', icon: <HelpCircle /> },
   ]
 
@@ -110,13 +113,16 @@ export function PortalLayout() {
         </p>
         <p className="px-3 text-[11px] leading-relaxed text-muted">מוצגים רק הבקשות, הפעילויות והתשלומים שלך. ביומן מוצג לכולם רק פנוי / תפוס.</p>
       </nav>
+      <DrawerAccount />
       <PoweredBy className="border-t border-line px-3 pt-3" />
     </div>
   )
 
   return (
-    <div className="flex h-full">
-      <aside className="hidden w-64 shrink-0 border-e border-line bg-surface lg:block">{sidebar}</aside>
+    // Phones scroll the page itself (natural scrolling, collapsing address
+    // bar); from lg the sidebar stays put and only <main> scrolls.
+    <div className="flex min-h-full lg:h-full">
+      <aside className="hidden w-64 shrink-0 border-e border-line bg-surface lg:block lg:h-full">{sidebar}</aside>
       {sidebarOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-slate-900/40" onClick={() => setSidebar(false)} />
@@ -125,12 +131,15 @@ export function PortalLayout() {
       )}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line bg-surface/85 px-4 backdrop-blur lg:px-6">
-          <IconButton label="תפריט" className="lg:hidden" onClick={() => setSidebar(true)}>
+          <IconButton label="תפריט" className="hidden sm:inline-flex lg:hidden" onClick={() => setSidebar(true)}>
             <Menu className="h-5 w-5" />
           </IconButton>
-          <Link to="/portal/search" className="flex h-10 max-w-md flex-1 items-center gap-2 rounded-xl border border-line bg-subtle px-3 text-sm text-muted transition hover:border-brand/40">
+          <Link to="/portal/search" className="flex h-10 min-w-0 max-w-md flex-1 items-center gap-2 rounded-xl border border-line bg-subtle px-3 text-sm text-muted transition hover:border-brand/40">
             <Search className="h-4 w-4" />
-            <span className="truncate">מתי פנוי, ואיזה חלל מתאים לי?</span>
+            <span className="truncate">
+              <span className="sm:hidden">חיפוש חלל פנוי</span>
+              <span className="hidden sm:inline">מתי פנוי, ואיזה חלל מתאים לי?</span>
+            </span>
           </Link>
           <div className="ms-auto flex items-center gap-1">
             {can('dashboard:view') && (
@@ -140,7 +149,7 @@ export function PortalLayout() {
                 </Button>
               </Link>
             )}
-            <IconButton label={theme === 'dark' ? 'מצב בהיר' : 'מצב כהה'} onClick={toggleTheme}>
+            <IconButton label={theme === 'dark' ? 'מצב בהיר' : 'מצב כהה'} className="hidden sm:inline-flex" onClick={toggleTheme}>
               {theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
             </IconButton>
             <NotificationsBell />
@@ -151,9 +160,12 @@ export function PortalLayout() {
                   <p className="text-sm font-semibold">{user.fullName}</p>
                   <p className="text-xs text-muted">{roleLabel[user.role]}</p>
                 </div>
-                <Avatar name={user.fullName} color={user.avatarColor} />
+                <button className="rounded-full" onClick={() => setSidebar(true)} aria-label="חשבון ותפריט">
+                  <Avatar name={user.fullName} color={user.avatarColor} />
+                </button>
                 <IconButton
                   label="התנתקות"
+                  className="hidden sm:inline-flex"
                   onClick={async () => {
                     await logout()
                     nav('/login')
@@ -165,12 +177,22 @@ export function PortalLayout() {
             )}
           </div>
         </header>
-        <main className="scroll-thin flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1500px] p-4 lg:p-6">
+        <main className="scroll-thin flex-1 lg:overflow-y-auto">
+          <div className="mx-auto w-full max-w-[1500px] p-4 pb-24 lg:p-6">
             <Outlet />
           </div>
         </main>
       </div>
+      <BottomNav
+        items={[
+          { to: '/portal', label: 'בית', icon: <LayoutGrid />, end: true },
+          ...(can('availability:view') ? [{ to: '/portal/calendar', label: 'יומן', icon: <CalendarDays /> }] : [{ to: '/portal/search', label: 'חיפוש', icon: <Search /> }]),
+          { to: '/portal/new', label: 'בקשה חדשה', icon: <Plus />, primary: true },
+          { to: '/portal/requests', label: 'הבקשות שלי', icon: <ListChecks />, badge: pending },
+          ...(can('issues:report') ? [{ to: '/portal/issues', label: 'תקלות', icon: <Wrench /> }] : []),
+        ]}
+        onMore={() => setSidebar(true)}
+      />
     </div>
   )
 }

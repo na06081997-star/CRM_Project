@@ -171,6 +171,9 @@ func (s *Service) RequestCancellation(ctx context.Context, actor Actor, id uuid.
 	}
 	s.audit(ctx, actor, "booking", id, "cancel_request", map[string]any{"title": b.Title, "reason": reason})
 	s.emit(ctx, EvRequestChanged, map[string]any{"action": "cancel_requested", "bookingId": id}, realtime.TopicStaff)
+	s.notifyManagers(ctx, NCancelRequested, "בקשת ביטול חדשה – "+b.Title,
+		fmt.Sprintf("%s ביקש/ה לבטל את \"%s\" (%s).\nסיבה: %s\nההחלטה: מסך הזמנות ובקשות.",
+			actor.User.FullName, b.Title, b.StartsAt.In(s.loc).Format("02/01/2006 15:04"), strings.TrimSpace(reason)))
 	s.emit(ctx, EvBookingChanged, map[string]any{"action": "cancel_requested", "ids": []uuid.UUID{id}}, realtime.TopicStaff)
 	return nil
 }
@@ -191,14 +194,20 @@ func (s *Service) ResolveCancellation(ctx context.Context, actor Actor, id uuid.
 		return v
 	}
 	requester := b.CancelRequestedBy
+	var dropped []domain.Task
 	if approve {
-		err = s.store.SetBookingStatus(ctx, id, domain.StatusCancelled)
+		err = s.store.InTx(ctx, func(tx *store.Store) error {
+			var err error
+			dropped, err = cancelBookings(ctx, tx, []domain.Booking{b})
+			return err
+		})
 	} else {
 		err = s.store.SetCancelRequest(ctx, id, nil, "")
 	}
 	if err != nil {
 		return err
 	}
+	s.bookingTasksCancelled(ctx, dropped)
 	action := "cancel_declined"
 	if approve {
 		action = "cancel_approved"
@@ -208,13 +217,13 @@ func (s *Service) ResolveCancellation(ctx context.Context, actor Actor, id uuid.
 		if u, err := s.store.UserByID(ctx, *requester); err == nil {
 			when := b.StartsAt.In(s.loc).Format("02/01/2006 15:04")
 			if approve {
-				s.notifyUser(u, "בקשת הביטול אושרה", fmt.Sprintf("ההזמנה \"%s\" (%s) בוטלה והחדר שוחרר.", b.Title, when))
+				s.notifyIf(ctx, NCancelResolved, u, "בקשת הביטול אושרה", fmt.Sprintf("ההזמנה \"%s\" (%s) בוטלה והחדר שוחרר.", b.Title, when))
 			} else {
 				msg := fmt.Sprintf("בקשת הביטול להזמנה \"%s\" (%s) לא אושרה – ההזמנה בתוקף.", b.Title, when)
 				if note = strings.TrimSpace(note); note != "" {
 					msg += "\n" + note
 				}
-				s.notifyUser(u, "עדכון לגבי בקשת הביטול", msg)
+				s.notifyIf(ctx, NCancelResolved, u, "עדכון לגבי בקשת הביטול", msg)
 			}
 		}
 	}

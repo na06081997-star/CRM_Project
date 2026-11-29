@@ -9,20 +9,22 @@ import { money } from '@/lib/format'
 import { useBuildings, useEquipment } from '@/lib/queries'
 import type { Building, EquipmentItem } from '@/lib/types'
 import { BrandingCard } from './BrandingCard'
+import { NotificationsCard } from './NotificationsCard'
 
 export function SettingsPage() {
   const config = useAuth((s) => s.config)
   const health = useQuery({ queryKey: ['health'], queryFn: () => fetch('/api/health').then((r) => r.json() as Promise<Record<string, unknown>>) })
   return (
     <div className="space-y-6">
-      <PageHeader title="הגדרות מערכת" subtitle="מיתוג הלקוח, מבנים ושעות פעילות, קטלוג ציוד ותמחור, מצב שירותים" />
+      <PageHeader title="הגדרות מערכת" subtitle="מיתוג הלקוח, התראות, מבנים ושעות פעילות, קטלוג ציוד ותמחור, מצב שירותים" />
       <BrandingCard />
+      <NotificationsCard />
       <Buildings />
       <Equipment />
       <Card title="מצב מערכת">
         <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
           <Item label="גרסה" value={String(health.data?.version ?? config?.version ?? '—')} />
-          <Item label="אימות" value={config?.authMode === 'firebase' ? 'Google / Firebase' : 'מצב הדגמה (dev)'} tone={config?.authMode === 'firebase' ? 'green' : 'amber'} />
+          <Item label="אימות" value={config?.authMode === 'password' ? 'סיסמה + קוד באימייל' : 'מצב הדגמה (dev)'} tone={config?.authMode === 'password' ? 'green' : 'amber'} />
           <Item label="מסד נתונים" value={health.data?.status === 'ok' ? 'תקין' : 'בעיה'} tone={health.data?.status === 'ok' ? 'green' : 'red'} />
           <Item label="אחסון קבצים (Garage S3)" value={health.data?.storage === 'ok' ? 'תקין' : String(health.data?.storage ?? '—')} tone={health.data?.storage === 'ok' ? 'green' : 'amber'} />
           <Item label="חיבורי זמן אמת" value={String(health.data?.wsClients ?? 0)} />

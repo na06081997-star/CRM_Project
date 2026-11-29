@@ -2,3 +2,7 @@ node_modules
 dist
 coverage
 *.log
+src/**/*.test.ts
+src/**/*.test.tsx
+Dockerfile
+.dockerignore

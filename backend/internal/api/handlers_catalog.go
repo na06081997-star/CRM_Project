@@ -155,7 +155,7 @@ func (s *Server) saveActivity(w http.ResponseWriter, r *http.Request) {
 // ── Customers ────────────────────────────────────────────────
 
 type customerBody struct {
-	ID          uuid.UUID `json:"-"`
+	ID          uuid.UUID `json:"id"` // ignored on input: saveHandler sets it from the path
 	Name        string    `json:"name"`
 	Kind        string    `json:"kind"`
 	ContactName *string   `json:"contactName"`
@@ -245,8 +245,8 @@ func (s *Server) saveUser(w http.ResponseWriter, r *http.Request) {
 	saveHandler(func(u *userBody, id uuid.UUID) { u.ID = id },
 		func(r *http.Request, a service.Actor, u userBody) (userBody, error) {
 			saved, err := s.svc.SaveUser(r.Context(), a, u.ID, u.UserInput)
-			return userBody{ID: saved.ID, UserInput: service.UserInput{Email: saved.Email, FullName: saved.FullName,
-				Phone: saved.Phone, Role: saved.Role, StaffKind: saved.StaffKind, TelegramChatID: saved.TelegramChatID,
+			return userBody{ID: saved.ID, UserInput: service.UserInput{Username: saved.Username, Email: saved.Email, FullName: saved.FullName,
+				Phone: saved.Phone, Role: saved.Role, StaffKind: saved.StaffKind,
 				IsActive: saved.IsActive}}, err
 		})(w, r)
 }
@@ -333,4 +333,79 @@ func (s *Server) saveOrganization(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, o)
+}
+
+func (s *Server) notificationSettings(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.NotificationSettings(r.Context(), mustActor(r))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	ok(w, list)
+}
+
+func (s *Server) saveNotificationSettings(w http.ResponseWriter, r *http.Request) {
+	var in []service.NotificationSettingInput
+	if err := decode(r, &in); err != nil {
+		fail(w, r, err)
+		return
+	}
+	list, err := s.svc.SaveNotificationSettings(r.Context(), mustActor(r), in)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	ok(w, list)
+}
+
+func (s *Server) sendPasswordReset(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	inv, err := s.svc.SendPasswordReset(r.Context(), mustActor(r), id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	ok(w, inv)
+}
+
+func (s *Server) listMCPTokens(w http.ResponseWriter, r *http.Request) {
+	listHandler(func(r *http.Request, a service.Actor) ([]domain.MCPToken, error) {
+		return s.svc.ListMCPTokens(r.Context(), a)
+	})(w, r)
+}
+
+func (s *Server) createMCPToken(w http.ResponseWriter, r *http.Request) {
+	var in service.MCPTokenInput
+	if err := decode(r, &in); err != nil {
+		fail(w, r, err)
+		return
+	}
+	tok, err := s.svc.CreateMCPToken(r.Context(), mustActor(r), in)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	created(w, tok)
+}
+
+func (s *Server) revokeMCPToken(w http.ResponseWriter, r *http.Request) {
+	deleteHandler(func(r *http.Request, a service.Actor, id uuid.UUID) error {
+		return s.svc.RevokeMCPToken(r.Context(), a, id)
+	})(w, r)
+}
+
+// myIP returns the address the server sees for this session, the one an MCP
+// allowlist is checked against.
+func (s *Server) myIP(w http.ResponseWriter, r *http.Request) {
+	if a := mustActor(r); !a.User.IsActive || a.User.Role != domain.RoleSuperAdmin {
+		fail(w, r, domain.ErrForbidden)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	ok(w, map[string]string{"ip": clientIP(r)})
 }

@@ -5,13 +5,17 @@ package service
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/na06081997-star/CRM_Project/backend/internal/auth"
 	"github.com/na06081997-star/CRM_Project/backend/internal/config"
 	"github.com/na06081997-star/CRM_Project/backend/internal/domain"
+	"github.com/na06081997-star/CRM_Project/backend/internal/mailer"
 	"github.com/na06081997-star/CRM_Project/backend/internal/notify"
+	"github.com/na06081997-star/CRM_Project/backend/internal/opensign"
 	"github.com/na06081997-star/CRM_Project/backend/internal/realtime"
 	"github.com/na06081997-star/CRM_Project/backend/internal/storage"
 	"github.com/na06081997-star/CRM_Project/backend/internal/store"
@@ -33,11 +37,37 @@ type Service struct {
 	files  storage.Store
 	loc    *time.Location
 	now    func() time.Time
+
+	mail     mailer.Sender // nil: e-mail not configured (demo instances)
+	sessions *auth.Local
+	bg       sync.WaitGroup // background work (password-reset e-mails)
+
+	sign     *opensign.Client // nil or disabled: built-in signature only
+	signSync sync.Mutex       // one OpenSign status sync at a time
+
+	signage signageCache
+	prefs   prefsCache
 }
 
 func New(cfg *config.Config, st *store.Store, events Publisher, n Notifier, files storage.Store) *Service {
-	return &Service{cfg: cfg, store: st, events: events, notify: n, files: files, loc: cfg.Location, now: time.Now}
+	if cfg.Auth == (config.AuthPolicy{}) {
+		cfg.Auth = config.DefaultAuthPolicy()
+	}
+	return &Service{cfg: cfg, store: st, events: events, notify: n, files: files, loc: cfg.Location, now: time.Now,
+		sessions: auth.NewLocal(cfg.JWTSecret, cfg.Auth.SessionTTL)}
 }
+
+// SetMailer enables the e-mails of the login flows (invitations, codes, resets).
+func (s *Service) SetMailer(m mailer.Sender) { s.mail = m }
+
+// SetOpenSign sends digital contracts through OpenSign when it is reachable.
+func (s *Service) SetOpenSign(c *opensign.Client) { s.sign = c }
+
+// Sessions issues and verifies session tokens.
+func (s *Service) Sessions() *auth.Local { return s.sessions }
+
+// WaitBackground blocks until background e-mails are sent (tests, shutdown).
+func (s *Service) WaitBackground() { s.bg.Wait() }
 
 func (s *Service) Store() *store.Store { return s.store }
 
@@ -65,9 +95,13 @@ const (
 	EvTaskChanged    = "task.changed"
 	EvSignageChanged = "signage.changed"
 	EvNotification   = "notification"
+	EvUserChanged    = "user.changed"
 )
 
 func (s *Service) emit(ctx context.Context, typ string, data any, topics ...string) {
+	if typ == EvSignageChanged {
+		s.signage.clear()
+	}
 	if s.events == nil {
 		return
 	}
@@ -88,19 +122,33 @@ func (s *Service) startOfDay(t time.Time) time.Time {
 
 // notifyUser sends a message to a user asynchronously and pushes it live.
 func (s *Service) notifyUser(u domain.User, subject, body string) {
+	s.notifyTo(notify.Recipient{UserID: &u.ID, Name: u.FullName, Email: u.Email}, subject, body)
+}
+
+// notifyIf sends a switchable notification to a user.
+func (s *Service) notifyIf(ctx context.Context, key string, u domain.User, subject, body string) {
+	if s.notifyOn(ctx, key) {
+		s.notifyUser(u, subject, body)
+	}
+}
+
+// notifyTo sends to any recipient; only account holders get the live push.
+func (s *Service) notifyTo(r notify.Recipient, subject, body string) {
+	s.notifyAction(r, subject, body, nil)
+}
+
+// notifyAction is notifyTo with a main button in the e-mail.
+func (s *Service) notifyAction(r notify.Recipient, subject, body string, action *mailer.Action) {
+	s.bg.Add(1)
 	go func() {
+		defer s.bg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		r := notify.Recipient{UserID: &u.ID, Name: u.FullName, Email: u.Email}
-		if u.Phone != nil {
-			r.Phone = *u.Phone
+		if err := s.notify.Send(ctx, notify.Message{To: r, Subject: subject, Body: body, Action: action}); err != nil {
+			slog.Warn("notification failed", "to", r.UserID, "err", err)
 		}
-		if u.TelegramChatID != nil {
-			r.TelegramChatID = *u.TelegramChatID
+		if r.UserID != nil {
+			s.emit(ctx, EvNotification, map[string]string{"subject": subject, "body": body}, realtime.UserTopic(r.UserID.String()))
 		}
-		if err := s.notify.Send(ctx, notify.Message{To: r, Subject: subject, Body: body}); err != nil {
-			slog.Warn("notification failed", "user", u.ID, "err", err)
-		}
-		s.emit(ctx, EvNotification, map[string]string{"subject": subject, "body": body}, realtime.UserTopic(u.ID.String()))
 	}()
 }

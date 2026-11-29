@@ -74,8 +74,13 @@ export function IconButton({ label, className, children, ...rest }: ButtonHTMLAt
 
 // ── Form controls ────────────────────────────────────────────
 
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...rest }, ref) {
-  return <input ref={ref} className={clsx('input', className)} {...rest} />
+// Times and dates are written left to right even in Hebrew: in an RTL input
+// "14:30" would otherwise show as "30:14".
+const LTR_TYPES = new Set(['time', 'date', 'datetime-local', 'month', 'week', 'tel', 'email', 'number'])
+
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, dir, type, ...rest }, ref) {
+  const ltrInput = !!type && LTR_TYPES.has(type)
+  return <input ref={ref} type={type} dir={dir ?? (ltrInput ? 'ltr' : undefined)} className={clsx('input', ltrInput && 'text-end', className)} {...rest} />
 })
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(
@@ -105,8 +110,8 @@ export function Field({ label, error, hint, children, className }: { label: stri
 
 export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: string }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className="inline-flex items-center gap-2 text-sm">
-      <span className={clsx('relative h-5 w-9 rounded-full transition', checked ? 'bg-brand' : 'bg-line')}>
+    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className="inline-flex items-center gap-2 text-start text-sm">
+      <span className={clsx('relative h-5 w-9 shrink-0 rounded-full transition', checked ? 'bg-brand' : 'bg-line')}>
         <span className={clsx('absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all', checked ? 'start-[18px]' : 'start-0.5')} />
       </span>
       {label}
@@ -259,7 +264,7 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: {
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
       <div className="absolute inset-0 animate-fade-in bg-slate-900/40 backdrop-blur-[2px]" onClick={onClose} />
-      <div role="dialog" aria-modal className={clsx('relative flex max-h-[92vh] w-full animate-slide-up flex-col rounded-t-2xl bg-surface shadow-pop sm:rounded-2xl', width)}>
+      <div role="dialog" aria-modal className={clsx('relative flex max-h-[92dvh] w-full animate-slide-up flex-col rounded-t-2xl bg-surface shadow-pop sm:rounded-2xl', width)}>
         <header className="flex items-center justify-between border-b border-line px-5 py-4">
           <h2 className="text-base font-semibold">{title}</h2>
           <IconButton label="סגירה" onClick={onClose}>
@@ -267,7 +272,11 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: {
           </IconButton>
         </header>
         <div className="scroll-thin flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</footer>}
+        {footer && (
+          <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3 max-sm:[&>*]:flex-1" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
+            {footer}
+          </footer>
+        )}
       </div>
     </div>,
     document.body,
@@ -288,7 +297,11 @@ export function Drawer({ open, onClose, title, children, footer }: { open: boole
           </IconButton>
         </header>
         <div className="scroll-thin flex-1 overflow-y-auto p-5">{children}</div>
-        {footer && <footer className="flex items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</footer>}
+        {footer && (
+          <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3 max-sm:[&>*]:flex-1" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
+            {footer}
+          </footer>
+        )}
       </aside>
     </div>,
     document.body,

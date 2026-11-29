@@ -13,6 +13,7 @@ import (
 	"github.com/na06081997-star/CRM_Project/backend/internal/config"
 	"github.com/na06081997-star/CRM_Project/backend/internal/domain"
 	"github.com/na06081997-star/CRM_Project/backend/internal/realtime"
+	"github.com/na06081997-star/CRM_Project/backend/internal/release"
 	"github.com/na06081997-star/CRM_Project/backend/internal/service"
 	"github.com/na06081997-star/CRM_Project/backend/internal/storage"
 )
@@ -21,19 +22,20 @@ type Server struct {
 	cfg      *config.Config
 	svc      *service.Service
 	verifier auth.Verifier
-	local    *auth.Local
 	hub      *realtime.Hub
 	files    storage.Store
-	version  string
+	build    release.Info
+	metrics  *metrics
 }
 
-func NewServer(cfg *config.Config, svc *service.Service, v auth.Verifier, local *auth.Local, hub *realtime.Hub, files storage.Store, version string) *Server {
-	return &Server{cfg: cfg, svc: svc, verifier: v, local: local, hub: hub, files: files, version: version}
+func NewServer(cfg *config.Config, svc *service.Service, hub *realtime.Hub, files storage.Store, build release.Info) *Server {
+	return &Server{cfg: cfg, svc: svc, verifier: svc.Sessions(), hub: hub, files: files, build: build,
+		metrics: newMetrics(svc.Store().PoolStat, hub.ConnectionCount)}
 }
 
 func (s *Server) Routes() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, recoverer, requestLogger, securityHeaders, cors(s.cfg.CORSOrigins))
+	r.Use(middleware.RequestID, recoverer, requestLogger, s.metrics.instrument, securityHeaders, cors(s.cfg.CORSOrigins))
 	r.Use(s.authenticate)
 
 	r.Get("/api/health", s.health)
@@ -42,15 +44,38 @@ func (s *Server) Routes() http.Handler {
 	r.Route("/api/public", func(r chi.Router) {
 		r.Get("/config", s.publicConfig)
 		r.Get("/signage", s.publicSignage)
-		r.Get("/files/{id}", s.downloadFile)
+		// Per-IP limits on the routes that take a secret in the URL: a
+		// signer opens a contract a few times, a display loads a few images.
+		r.With(newRateLimiter(300, time.Minute).middleware).Get("/files/{id}", s.downloadFile)
+		r.Group(func(r chi.Router) {
+			r.Use(newRateLimiter(30, time.Minute).middleware)
+			r.Get("/contracts/{token}", s.publicContract)
+			r.Post("/contracts/{token}/sign", s.signContract)
+		})
 	})
 	r.Get("/ws/signage", func(w http.ResponseWriter, r *http.Request) {
 		s.hub.Serve(w, r, []string{realtime.TopicSignage})
 	})
-	if s.cfg.AuthMode == "dev" {
-		r.Get("/api/auth/dev-users", s.devUsers)
-		r.Post("/api/auth/dev-login", s.devLogin)
-	}
+	// Session-opening routes: password + e-mail code, or the demo picker.
+	// Nothing else issues a session token.
+	r.Route("/api/auth", func(r chi.Router) {
+		r.Use(noStore)
+		r.Post("/logout", s.logout)
+		r.With(requireAuth).Post("/logout-all", s.logoutEverywhere)
+		if s.cfg.PasswordAuth() {
+			r.Post("/login", s.login)
+			r.Post("/verify", s.verifyCode)
+			r.Post("/resend", s.resendCode)
+			r.Post("/link", s.checkLink)
+			r.Post("/activate", s.activate)
+			r.Post("/forgot", s.forgotPassword)
+			r.Post("/reset", s.resetPassword)
+		}
+		if s.cfg.AuthMode == "dev" {
+			r.Get("/dev-users", s.devUsers)
+			r.Post("/dev-login", s.devLogin)
+		}
+	})
 
 	// ── Authenticated ──
 	r.Group(func(r chi.Router) {
@@ -61,13 +86,17 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/me", s.me)
 			r.Put("/me", s.updateMe)
 			r.Put("/organization", s.saveOrganization)
+			r.Get("/notification-settings", s.notificationSettings)
+			r.Put("/notification-settings", s.saveNotificationSettings)
 			r.Get("/dashboard", s.dashboard)
 			r.Get("/reports", s.report)
 			r.Get("/availability", s.availability)
 			r.Get("/availability/calendar", s.availabilityCalendar)
+			r.Post("/availability/check", s.checkSlot)
 
 			r.Route("/bookings", func(r chi.Router) {
 				r.Get("/", s.listBookings)
+				r.Get("/export.xlsx", s.exportBookings)
 				r.Post("/", s.createBooking)
 				r.Post("/check", s.checkBooking)
 				r.Get("/{id}", s.getBooking)
@@ -109,19 +138,24 @@ func (s *Server) Routes() http.Handler {
 				r.Get("/{id}", s.getCustomer)
 				r.Put("/{id}", s.saveCustomer)
 				r.Delete("/{id}", s.deleteCustomer)
+				r.Post("/{id}/contract", s.customerContract)
 			})
 			r.Route("/payments", func(r chi.Router) {
 				r.Get("/", s.listPayments)
+				r.Get("/export.xlsx", s.exportPayments)
 				r.Post("/", s.recordPayment)
 				r.Get("/summary", s.paymentSummary)
 				r.Get("/balances", s.balances)
+				r.Get("/billing", s.billing)
 				r.Delete("/{id}", s.deletePayment)
 			})
 			r.Route("/tasks", func(r chi.Router) {
 				r.Get("/", s.listTasks)
 				r.Post("/", s.saveTask)
+				r.Post("/issues", s.reportIssue)
 				r.Put("/{id}", s.saveTask)
 				r.Post("/{id}/status", s.taskStatus)
+				r.Post("/{id}/assign", s.assignTask)
 				r.Delete("/{id}", s.deleteTask)
 			})
 			r.Route("/task-schedules", func(r chi.Router) {
@@ -130,10 +164,27 @@ func (s *Server) Routes() http.Handler {
 				r.Put("/{id}", s.saveSchedule)
 				r.Delete("/{id}", s.deleteSchedule)
 			})
+			r.Post("/coordinators", s.createCoordinator)
+			r.Route("/contracts", func(r chi.Router) {
+				r.Get("/", s.listContracts)
+				r.Post("/", s.createContract)
+				r.Post("/{id}/resend", s.resendContract)
+				r.Post("/{id}/mark-signed", s.markContractSigned)
+				r.Post("/{id}/cancel", s.cancelContract)
+			})
 			r.Route("/users", func(r chi.Router) {
 				r.Get("/", s.listUsers)
 				r.Post("/", s.saveUser)
+				r.Post("/invite", s.inviteUser)
 				r.Put("/{id}", s.saveUser)
+				r.Post("/{id}/invite", s.resendInvitation)
+				r.Post("/{id}/password-reset", s.sendPasswordReset)
+			})
+			r.Route("/mcp-tokens", func(r chi.Router) {
+				r.Get("/", s.listMCPTokens)
+				r.Get("/my-ip", s.myIP)
+				r.Post("/", s.createMCPToken)
+				r.Delete("/{id}", s.revokeMCPToken)
 			})
 			r.Route("/signage", func(r chi.Router) {
 				r.Get("/screens", s.listScreens)
@@ -156,13 +207,22 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/audit", s.listAudit)
 		})
 	})
-	return r
+
+	// /metrics sits outside the API router: no session, no request metrics of
+	// its own, only the whitelist (and token).
+	root := http.NewServeMux()
+	root.Handle("/metrics", metricsAccess(s.cfg.MetricsAllowed, s.cfg.MetricsToken)(s.metrics.handler()))
+	// /mcp authenticates with its own tokens (per-token IP allowlist), never a session.
+	root.Handle("/mcp", s.mcpHandler())
+	root.Handle("/", r)
+	return root
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	status := map[string]any{"status": "ok", "version": s.version, "time": time.Now()}
+	status := map[string]any{"status": "ok", "version": s.build.Version, "release": s.build.Release,
+		"ref": s.build.Ref, "sha": s.build.SHA, "channel": s.build.Channel, "builtAt": s.build.BuiltAt, "time": time.Now()}
 	if err := s.svc.Store().Ping(ctx); err != nil {
 		status["status"], status["db"] = "degraded", err.Error()
 		writeJSON(w, http.StatusServiceUnavailable, status)
@@ -183,15 +243,13 @@ func (s *Server) publicConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, map[string]any{
-		"appName":      s.cfg.AppName,
-		"organization": org,
-		"authMode":     s.cfg.AuthMode,
-		"timezone":     s.cfg.Location.String(),
-		"version":      s.version,
-		"firebase": map[string]string{
-			"apiKey": s.cfg.FirebaseAPIKey, "authDomain": s.cfg.FirebaseAuthDomain,
-			"projectId": s.cfg.FirebaseProjectID, "appId": s.cfg.FirebaseAppID,
-		},
+		"appName":          s.cfg.AppName,
+		"organization":     org,
+		"authMode":         s.cfg.AuthMode,
+		"passwordPolicy":   map[string]any{"minLength": 10, "maxBytes": 72},
+		"demoCodeRequired": s.cfg.AuthMode == "dev" && s.cfg.DemoAccessCode != "",
+		"timezone":         s.cfg.Location.String(),
+		"version":          s.build.Version,
 	})
 }
 

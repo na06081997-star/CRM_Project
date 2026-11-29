@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -21,11 +22,16 @@ import (
 
 func (s *Server) listPayments(w http.ResponseWriter, r *http.Request) {
 	listHandler(func(r *http.Request, a service.Actor) ([]domain.Payment, error) {
-		return s.svc.ListPayments(r.Context(), a, store.PaymentFilter{
-			BookingID: qUUID(r, "bookingId"), CustomerID: qUUID(r, "customerId"), Method: r.URL.Query().Get("method"),
-			From: qTime(r, "from"), To: qTime(r, "to"), Limit: qInt(r, "limit", 500),
-		})
+		return s.svc.ListPayments(r.Context(), a, paymentFilter(r))
 	})(w, r)
+}
+
+// paymentFilter reads the payment filters shared by the list and the export.
+func paymentFilter(r *http.Request) store.PaymentFilter {
+	return store.PaymentFilter{
+		BookingID: qUUID(r, "bookingId"), CustomerID: qUUID(r, "customerId"), Method: r.URL.Query().Get("method"),
+		From: qTime(r, "from"), To: qTime(r, "to"), Limit: qLimit(r, 500),
+	}
 }
 
 func (s *Server) recordPayment(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +63,15 @@ func (s *Server) paymentSummary(w http.ResponseWriter, r *http.Request) {
 	ok(w, sum)
 }
 
+func (s *Server) billing(w http.ResponseWriter, r *http.Request) {
+	listHandler(func(r *http.Request, a service.Actor) ([]domain.Booking, error) {
+		return s.svc.Billing(r.Context(), a, store.BookingFilter{
+			Payment: r.URL.Query().Get("payment"), From: qTime(r, "from"), To: qTime(r, "to"),
+			RoomIDs: qUUIDs(r, "roomIds"), CustomerID: qUUID(r, "customerId"), Search: r.URL.Query().Get("q"),
+		})
+	})(w, r)
+}
+
 func (s *Server) balances(w http.ResponseWriter, r *http.Request) {
 	listHandler(func(r *http.Request, a service.Actor) ([]domain.Booking, error) {
 		return s.svc.Balances(r.Context(), a, qUUID(r, "customerId"))
@@ -68,7 +83,8 @@ func (s *Server) balances(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	listHandler(func(r *http.Request, a service.Actor) ([]domain.Task, error) {
 		return s.svc.ListTasks(r.Context(), a, store.TaskFilter{
-			AssigneeID: qUUID(r, "assigneeId"), Statuses: qList(r, "statuses"), From: qTime(r, "from"), To: qTime(r, "to"),
+			AssigneeID: qUUID(r, "assigneeId"), ReportedBy: qUUID(r, "reportedBy"), Unassigned: r.URL.Query().Get("unassigned") == "true",
+			Statuses: qList(r, "statuses"), From: qTime(r, "from"), To: qTime(r, "to"),
 		})
 	})(w, r)
 }
@@ -177,14 +193,7 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 		if id == nil {
 			return nil, errBadRequest
 		}
-		entity := r.URL.Query().Get("entity")
-		if !a.Can(domain.ActViewCalendar) {
-			req, err := s.svc.Store().RequestByID(r.Context(), *id)
-			if entity != "request" || err != nil || req.UserID != a.User.ID {
-				return nil, domain.ErrForbidden
-			}
-		}
-		return s.svc.Store().ListAttachments(r.Context(), entity, *id)
+		return s.svc.ListFiles(r.Context(), a, r.URL.Query().Get("entity"), *id)
 	})(w, r)
 }
 
@@ -229,7 +238,7 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("all") == "true" && a.Can(domain.ActViewAudit) {
 			uid = nil
 		}
-		return s.svc.Store().ListNotifications(r.Context(), uid, qInt(r, "limit", 30))
+		return s.svc.Store().ListNotifications(r.Context(), uid, qLimit(r, 30))
 	})(w, r)
 }
 
@@ -246,8 +255,11 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 		if err := requireAny(a, domain.ActViewAudit, domain.ActViewPayments); err != nil {
 			return nil, err
 		}
+		q := r.URL.Query()
 		return s.svc.Store().ListAudit(r.Context(), store.AuditFilter{
-			Entity: r.URL.Query().Get("entity"), EntityID: qUUID(r, "entityId"), Before: qTime(r, "before"), Limit: qInt(r, "limit", 100),
+			Entity: q.Get("entity"), EntityID: qUUID(r, "entityId"), ActorID: qUUID(r, "actorId"), MCPTokenID: qUUID(r, "mcpTokenId"),
+			Source: q.Get("source"), Action: q.Get("action"), From: qTime(r, "from"), Before: qTime(r, "before"), Limit: qLimit(r, 100),
+			HideMCP: !a.User.IsActive || a.User.Role != domain.RoleSuperAdmin,
 		})
 	})(w, r)
 }
@@ -264,7 +276,17 @@ func (s *Server) publicSignage(w http.ResponseWriter, r *http.Request) {
 	ok(w, view)
 }
 
+// demoCodeOK guards the demo login of a publicly reachable dev instance.
+func (s *Server) demoCodeOK(code string) bool {
+	want := s.cfg.DemoAccessCode
+	return want == "" || subtle.ConstantTimeCompare([]byte(code), []byte(want)) == 1
+}
+
 func (s *Server) devUsers(w http.ResponseWriter, r *http.Request) {
+	if !s.demoCodeOK(r.URL.Query().Get("code")) {
+		fail(w, r, domain.ErrUnauthorized)
+		return
+	}
 	users, err := s.svc.Store().ListUsers(r.Context(), store.UserFilter{Active: ptrBool(true)})
 	if err != nil {
 		fail(w, r, err)
@@ -276,9 +298,14 @@ func (s *Server) devUsers(w http.ResponseWriter, r *http.Request) {
 func (s *Server) devLogin(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Email string `json:"email"`
+		Code  string `json:"code"`
 	}
 	if err := decode(r, &in); err != nil {
 		fail(w, r, err)
+		return
+	}
+	if !s.demoCodeOK(in.Code) {
+		fail(w, r, domain.ErrUnauthorized)
 		return
 	}
 	u, err := s.svc.Store().UserByEmail(r.Context(), in.Email)
@@ -290,12 +317,15 @@ func (s *Server) devLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	tok, exp, err := s.local.Issue(u.ID, u.Email)
+	res, err := s.svc.DemoLogin(u)
+	if err == nil {
+		err = s.openSession(w, r, res)
+	}
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
-	ok(w, map[string]any{"token": tok, "expiresAt": exp, "user": u, "permissions": domain.Permissions(u.Role)})
+	ok(w, res)
 }
 
 func ptrBool(b bool) *bool { return &b }
