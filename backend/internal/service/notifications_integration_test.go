@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/na06081997-star/CRM_Project/backend/internal/domain"
+	"github.com/na06081997-star/CRM_Project/backend/internal/mailer"
 	"github.com/na06081997-star/CRM_Project/backend/internal/store"
 )
 
@@ -22,13 +23,16 @@ func outbox(svc *Service) []sentMsg {
 	defer rec.mu.Unlock()
 	out := make([]sentMsg, len(rec.sent))
 	for i, m := range rec.sent {
-		out[i] = sentMsg{To: m.To.Email, Subject: m.Subject, Body: m.Body}
+		out[i] = sentMsg{To: m.To.Email, Subject: m.Subject, Body: m.Body, Action: m.Action}
 	}
 	rec.sent = nil
 	return out
 }
 
-type sentMsg struct{ To, Subject, Body string }
+type sentMsg struct {
+	To, Subject, Body string
+	Action            *mailer.Action
+}
 
 func sentTo(msgs []sentMsg, email, subject string) []sentMsg {
 	var out []sentMsg
@@ -255,13 +259,16 @@ func TestContractReminderAndExpiry(t *testing.T) {
 		Contract: "digital", Title: "חוזה", Body: "תנאים"}); err != nil {
 		t.Fatal(err)
 	}
-	outbox(svc)
+	if got := sentTo(outbox(svc), "new.coord@example.org", "חוזה לחתימה"); len(got) != 1 || got[0].Action == nil ||
+		!strings.Contains(got[0].Action.URL, "/sign/") || strings.Contains(got[0].Body, "/sign/") {
+		t.Fatalf("the contract e-mail carries the link as its button: %+v", got)
+	}
 	sent := time.Now()
 
 	svc.now = func() time.Time { return sent.Add(ContractLinkTTL - 36*time.Hour) }
 	svc.SendContractReminders(ctx)
 	got := sentTo(outbox(svc), "new.coord@example.org", "תזכורת")
-	if len(got) != 1 || !strings.Contains(got[0].Body, "/sign/") {
+	if len(got) != 1 || got[0].Action == nil || !strings.Contains(got[0].Action.URL, "/sign/") {
 		t.Fatalf("signer reminder with the link: %+v", got)
 	}
 	svc.SendContractReminders(ctx)

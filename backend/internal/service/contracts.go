@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/na06081997-star/CRM_Project/backend/internal/domain"
+	"github.com/na06081997-star/CRM_Project/backend/internal/mailer"
 	"github.com/na06081997-star/CRM_Project/backend/internal/notify"
 	"github.com/na06081997-star/CRM_Project/backend/internal/realtime"
 	"github.com/na06081997-star/CRM_Project/backend/internal/store"
@@ -186,9 +187,10 @@ func (s *Service) sendContract(ctx context.Context, c domain.Contract, u domain.
 	}
 	s.prepareSignature(ctx, c, u, expires)
 	org, _ := s.store.Organization(ctx)
-	s.notifyUser(u, subjectWithOrg("חוזה לחתימה", org.Name),
-		fmt.Sprintf("שלום %s,\nמצורף קישור לחתימה דיגיטלית על \"%s\":\n%s\nלאחר החתימה החשבון שלך במערכת ייפתח. הקישור בתוקף עד %s.",
-			u.FullName, c.Title, s.signURL(c.Token), expires.In(s.loc).Format("02/01/2006")))
+	s.notifyAction(notify.Recipient{UserID: &u.ID, Name: u.FullName, Email: u.Email}, subjectWithOrg("חוזה לחתימה", org.Name),
+		fmt.Sprintf("שלום %s,\nהוכן עבורך \"%s\" לחתימה דיגיטלית.\nלחצו על הכפתור כדי לקרוא את ההסכם ולחתום עליו. לאחר החתימה החשבון שלך במערכת ייפתח.\nהקישור בתוקף עד %s.",
+			u.FullName, c.Title, expires.In(s.loc).Format("02/01/2006")),
+		&mailer.Action{Label: "קריאה וחתימה על ההסכם", URL: s.signURL(c.Token)})
 	return nil
 }
 

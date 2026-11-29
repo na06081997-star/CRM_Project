@@ -239,7 +239,14 @@ func passwordMatches(hash, pw string) bool {
 
 func (s *Service) brand(ctx context.Context) mailer.Brand {
 	org, _ := s.store.Organization(ctx)
-	return mailer.Brand{AppName: s.cfg.AppName, OrgName: org.Name}
+	logo := org.LogoURL
+	if logo == "" {
+		logo = org.MarkURL
+	}
+	if strings.HasPrefix(logo, "/") {
+		logo = s.cfg.PublicURL + logo
+	}
+	return mailer.Brand{AppName: s.cfg.AppName, OrgName: org.Name, LogoURL: logo, Color: org.BrandColor}
 }
 
 // MailBrand is used by the notification e-mails.

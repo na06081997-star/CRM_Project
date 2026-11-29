@@ -82,7 +82,7 @@ func command(name string, args []string) int {
 			}
 			b := a.svc.MailBrand(ctx)
 			msg := mailer.Notice(b, *to, "בדיקת שליחת אימייל – "+b.AppName,
-				"זהו אימייל בדיקה. אם קיבלתם אותו, הגדרות השליחה של המערכת תקינות.")
+				"זהו אימייל בדיקה. אם קיבלתם אותו, הגדרות השליחה של המערכת תקינות.", nil)
 			if err := m.Send(ctx, msg); err != nil {
 				return fmt.Errorf("not sent (%s:%d, %s): %w", a.cfg.SMTPHost, a.cfg.SMTPPort, a.cfg.SMTPTLS, err)
 			}

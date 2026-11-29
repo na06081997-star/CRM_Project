@@ -23,5 +23,5 @@ func (e Email) Send(ctx context.Context, m Message) (string, error) {
 	if subject == "" {
 		subject = "תזכורת"
 	}
-	return m.To.Email, e.Mailer.Send(ctx, mailer.Notice(e.Brand(ctx), m.To.Email, subject, m.Body))
+	return m.To.Email, e.Mailer.Send(ctx, mailer.Notice(e.Brand(ctx), m.To.Email, subject, m.Body, m.Action))
 }

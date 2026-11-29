@@ -134,12 +134,17 @@ func (s *Service) notifyIf(ctx context.Context, key string, u domain.User, subje
 
 // notifyTo sends to any recipient; only account holders get the live push.
 func (s *Service) notifyTo(r notify.Recipient, subject, body string) {
+	s.notifyAction(r, subject, body, nil)
+}
+
+// notifyAction is notifyTo with a main button in the e-mail.
+func (s *Service) notifyAction(r notify.Recipient, subject, body string, action *mailer.Action) {
 	s.bg.Add(1)
 	go func() {
 		defer s.bg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := s.notify.Send(ctx, notify.Message{To: r, Subject: subject, Body: body}); err != nil {
+		if err := s.notify.Send(ctx, notify.Message{To: r, Subject: subject, Body: body, Action: action}); err != nil {
 			slog.Warn("notification failed", "to", r.UserID, "err", err)
 		}
 		if r.UserID != nil {

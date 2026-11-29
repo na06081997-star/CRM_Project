@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/na06081997-star/CRM_Project/backend/internal/domain"
+	"github.com/na06081997-star/CRM_Project/backend/internal/mailer"
 	"github.com/na06081997-star/CRM_Project/backend/internal/notify"
 )
 
@@ -202,9 +203,10 @@ func (s *Service) SendContractReminders(ctx context.Context) {
 		for i, c := range list {
 			ids[i] = c.ID
 			uid := c.UserID
-			s.notifyTo(notify.Recipient{UserID: &uid, Name: c.UserName, Email: c.UserEmail}, "תזכורת: חוזה ממתין לחתימה",
-				fmt.Sprintf("שלום %s,\nהחוזה \"%s\" עדיין ממתין לחתימתך.\nלחתימה: %s\nהקישור בתוקף עד %s.",
-					c.UserName, c.Title, s.signURL(c.Token), c.ExpiresAt.In(s.loc).Format("02/01/2006")))
+			s.notifyAction(notify.Recipient{UserID: &uid, Name: c.UserName, Email: c.UserEmail}, "תזכורת: חוזה ממתין לחתימה",
+				fmt.Sprintf("שלום %s,\nהחוזה \"%s\" עדיין ממתין לחתימתך.\nהקישור בתוקף עד %s.",
+					c.UserName, c.Title, c.ExpiresAt.In(s.loc).Format("02/01/2006")),
+				&mailer.Action{Label: "קריאה וחתימה על ההסכם", URL: s.signURL(c.Token)})
 		}
 		if err := s.store.MarkContractsReminded(ctx, ids); err != nil {
 			slog.Error("scheduler: mark contracts reminded", "err", err)

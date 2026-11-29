@@ -25,6 +25,7 @@ type Message struct {
 	To      Recipient
 	Subject string
 	Body    string
+	Action  *mailer.Action // main button of the e-mail
 }
 
 // Channel sends a message. It returns ErrNoAddress when the recipient has no
