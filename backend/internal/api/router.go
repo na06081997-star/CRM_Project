@@ -25,15 +25,17 @@ type Server struct {
 	hub      *realtime.Hub
 	files    storage.Store
 	build    release.Info
+	metrics  *metrics
 }
 
 func NewServer(cfg *config.Config, svc *service.Service, hub *realtime.Hub, files storage.Store, build release.Info) *Server {
-	return &Server{cfg: cfg, svc: svc, verifier: svc.Sessions(), hub: hub, files: files, build: build}
+	return &Server{cfg: cfg, svc: svc, verifier: svc.Sessions(), hub: hub, files: files, build: build,
+		metrics: newMetrics(svc.Store().PoolStat, hub.ConnectionCount)}
 }
 
 func (s *Server) Routes() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, recoverer, requestLogger, securityHeaders, cors(s.cfg.CORSOrigins))
+	r.Use(middleware.RequestID, recoverer, requestLogger, s.metrics.instrument, securityHeaders, cors(s.cfg.CORSOrigins))
 	r.Use(s.authenticate)
 
 	r.Get("/api/health", s.health)
@@ -42,9 +44,14 @@ func (s *Server) Routes() http.Handler {
 	r.Route("/api/public", func(r chi.Router) {
 		r.Get("/config", s.publicConfig)
 		r.Get("/signage", s.publicSignage)
-		r.Get("/files/{id}", s.downloadFile)
-		r.Get("/contracts/{token}", s.publicContract)
-		r.Post("/contracts/{token}/sign", s.signContract)
+		// Per-IP limits on the routes that take a secret in the URL: a
+		// signer opens a contract a few times, a display loads a few images.
+		r.With(newRateLimiter(300, time.Minute).middleware).Get("/files/{id}", s.downloadFile)
+		r.Group(func(r chi.Router) {
+			r.Use(newRateLimiter(30, time.Minute).middleware)
+			r.Get("/contracts/{token}", s.publicContract)
+			r.Post("/contracts/{token}/sign", s.signContract)
+		})
 	})
 	r.Get("/ws/signage", func(w http.ResponseWriter, r *http.Request) {
 		s.hub.Serve(w, r, []string{realtime.TopicSignage})
@@ -53,6 +60,8 @@ func (s *Server) Routes() http.Handler {
 	// Nothing else issues a session token.
 	r.Route("/api/auth", func(r chi.Router) {
 		r.Use(noStore)
+		r.Post("/logout", s.logout)
+		r.With(requireAuth).Post("/logout-all", s.logoutEverywhere)
 		if s.cfg.PasswordAuth() {
 			r.Post("/login", s.login)
 			r.Post("/verify", s.verifyCode)
@@ -77,6 +86,8 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/me", s.me)
 			r.Put("/me", s.updateMe)
 			r.Put("/organization", s.saveOrganization)
+			r.Get("/notification-settings", s.notificationSettings)
+			r.Put("/notification-settings", s.saveNotificationSettings)
 			r.Get("/dashboard", s.dashboard)
 			r.Get("/reports", s.report)
 			r.Get("/availability", s.availability)
@@ -167,6 +178,13 @@ func (s *Server) Routes() http.Handler {
 				r.Post("/invite", s.inviteUser)
 				r.Put("/{id}", s.saveUser)
 				r.Post("/{id}/invite", s.resendInvitation)
+				r.Post("/{id}/password-reset", s.sendPasswordReset)
+			})
+			r.Route("/mcp-tokens", func(r chi.Router) {
+				r.Get("/", s.listMCPTokens)
+				r.Get("/my-ip", s.myIP)
+				r.Post("/", s.createMCPToken)
+				r.Delete("/{id}", s.revokeMCPToken)
 			})
 			r.Route("/signage", func(r chi.Router) {
 				r.Get("/screens", s.listScreens)
@@ -189,7 +207,15 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/audit", s.listAudit)
 		})
 	})
-	return r
+
+	// /metrics sits outside the API router: no session, no request metrics of
+	// its own, only the whitelist (and token).
+	root := http.NewServeMux()
+	root.Handle("/metrics", metricsAccess(s.cfg.MetricsAllowed, s.cfg.MetricsToken)(s.metrics.handler()))
+	// /mcp authenticates with its own tokens (per-token IP allowlist), never a session.
+	root.Handle("/mcp", s.mcpHandler())
+	root.Handle("/", r)
+	return root
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {

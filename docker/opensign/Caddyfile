@@ -11,9 +11,9 @@
 		max_size 100MB
 	}
 	handle_path /api/* {
-		reverse_proxy opensign-server:8080
+		reverse_proxy {$OPENSIGN_SERVER_HOST}:8080
 	}
 	handle {
-		reverse_proxy opensign-client:3000
+		reverse_proxy {$OPENSIGN_CLIENT_HOST}:3000
 	}
 }

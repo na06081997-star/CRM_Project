@@ -48,7 +48,6 @@ export interface Challenge {
 }
 
 export interface SessionResponse {
-  token: string
   expiresAt: string
   user: User
   permissions: string[]
@@ -445,12 +444,37 @@ export interface Notification {
 
 export interface AuditEntry {
   id: number
+  actorId?: ID | null
   actorName: string | null
   entity: string
   entityId: ID | null
   action: string
   data: Record<string, unknown>
   createdAt: string
+  mcpTokenId?: ID
+  mcpTokenName?: string
+}
+
+export type MCPScope = 'read' | 'full'
+
+export interface MCPToken {
+  id: ID
+  name: string
+  userId: ID
+  userName: string
+  userRole: Role
+  scope: MCPScope
+  prefix: string
+  allowedIps: string[]
+  createdAt: string
+  expiresAt: string | null
+  lastUsedAt: string | null
+  lastUsedIp: string | null
+  revokedAt: string | null
+}
+
+export interface MCPTokenCreated extends MCPToken {
+  token: string
 }
 
 export interface Attachment {
@@ -468,6 +492,15 @@ export interface RoomAvailability {
   freeSlots: { start: string; end: string }[] | null
   windowFree: boolean | null
   estimatedCost: number | null
+}
+
+export interface NotificationSetting {
+  key: string
+  group: string
+  label: string
+  audience: string
+  enabled: boolean
+  leadDays?: number
 }
 
 export interface Organization {

@@ -180,7 +180,7 @@ func (s *Service) syncContract(ctx context.Context, c domain.Contract) error {
 			return err
 		}
 		s.systemAudit(ctx, c, "opensign_declined", map[string]any{"document": c.OpenSignDocID})
-		s.notifyManagers(ctx, "חוזה נדחה", fmt.Sprintf("%s סירב/ה לחתום על \"%s\". החוזה בוטל; אפשר לשלוח חוזה חדש ממסך המשתמש.", c.UserName, c.Title))
+		s.notifyManagers(ctx, NContractDeclined, "חוזה נדחה", fmt.Sprintf("%s סירב/ה לחתום על \"%s\". החוזה בוטל; אפשר לשלוח חוזה חדש ממסך המשתמש.", c.UserName, c.Title))
 	}
 	return nil
 }

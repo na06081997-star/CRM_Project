@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/na06081997-star/CRM_Project/backend/internal/config"
 	"github.com/na06081997-star/CRM_Project/backend/internal/db"
@@ -39,12 +40,26 @@ func (r *recNotifier) Send(_ context.Context, m notify.Message) error {
 
 func setup(t *testing.T) (*Service, *store.Store) {
 	t.Helper()
+	svc, st, _ := setupCounted(t)
+	return svc, st
+}
+
+// setupCounted also returns a counter of the SQL statements sent, to pin the
+// number of round trips of a use case (no query per row in a loop).
+func setupCounted(t *testing.T) (*Service, *store.Store, *queryCounter) {
+	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
 	ctx := context.Background()
-	pool, err := db.Connect(ctx, url)
+	pcfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter := &queryCounter{}
+	pcfg.ConnConfig.Tracer = counter
+	pool, err := pgxpool.NewWithConfig(ctx, pcfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +78,7 @@ func setup(t *testing.T) (*Service, *store.Store) {
 	if err := svc.SeedDemo(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return svc, st
+	return svc, st, counter
 }
 
 func actor(t *testing.T, st *store.Store, email string) Actor {
@@ -168,6 +183,17 @@ func TestRequestApprovalFlowAndPayments(t *testing.T) {
 	// The demo seed books weeks -3..+6 around today: stay past it so the slot is free whatever the date.
 	start := time.Now().AddDate(0, 3, 0)
 	start = time.Date(start.Year(), start.Month(), start.Day(), 18, 0, 0, 0, svc.loc)
+	// The demo data has weekly evening activities: take the first free evening.
+	for {
+		c, err := svc.CheckConflicts(ctx, room.ID, start, start.Add(3*time.Hour), uuid.Nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c) == 0 {
+			break
+		}
+		start = start.AddDate(0, 0, 1)
+	}
 
 	req, err := svc.SubmitRequest(ctx, user, RequestInput{RoomID: room.ID, Title: "אירוסין", StartsAt: start, EndsAt: start.Add(3 * time.Hour), Attendees: 50})
 	if err != nil {

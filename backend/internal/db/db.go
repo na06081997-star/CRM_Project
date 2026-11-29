@@ -22,7 +22,7 @@ func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
-	cfg.MaxConns = 20
+	cfg.MaxConns = 10
 	cfg.MaxConnIdleTime = 5 * time.Minute
 
 	var pool *pgxpool.Pool

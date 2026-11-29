@@ -96,8 +96,10 @@ func (s *Service) RecordPayment(ctx context.Context, actor Actor, in PaymentInpu
 	}
 
 	var p domain.Payment
+	var booking domain.Booking
 	err := s.store.InTx(ctx, func(tx *store.Store) error {
 		b, err := tx.BookingByID(ctx, in.BookingID)
+		booking = b
 		if err != nil {
 			return err
 		}
@@ -124,6 +126,7 @@ func (s *Service) RecordPayment(ctx context.Context, actor Actor, in PaymentInpu
 	}
 	s.audit(ctx, actor, "payment", p.ID, "create", map[string]any{"bookingId": p.BookingID, "amount": p.Amount, "method": p.Method, "reference": p.Reference})
 	s.emit(ctx, EvPaymentChanged, map[string]any{"action": "created", "bookingId": p.BookingID}, realtime.TopicStaff)
+	s.notifyPaymentReceived(ctx, booking, p)
 	return p, nil
 }
 

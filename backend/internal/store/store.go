@@ -26,6 +26,9 @@ type Store struct {
 
 func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool, q: pool} }
 
+// PoolStat reports the connection pool's usage (metrics).
+func (s *Store) PoolStat() *pgxpool.Stat { return s.pool.Stat() }
+
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 // InTx runs fn with a Store bound to a single transaction.

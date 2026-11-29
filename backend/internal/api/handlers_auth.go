@@ -8,9 +8,10 @@ import (
 	"github.com/na06081997-star/CRM_Project/backend/internal/service"
 )
 
-// clientIP trusts only X-Real-Ip, which Traefik overwrites with the peer
-// address; the backend is never reachable without it. Other forwarding
-// headers can be forged by the client and are ignored.
+// clientIP trusts only X-Real-Ip, which nginx sets to the client address it
+// resolved from Traefik's X-Forwarded-For (real_ip module); the backend is
+// never reachable without nginx. Other forwarding headers can be forged by
+// the client and are ignored.
 func clientIP(r *http.Request) string {
 	if ip := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-Ip"))); ip != nil {
 		return ip.String()
@@ -59,6 +60,9 @@ func (s *Server) verifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.svc.VerifyCode(r.Context(), reqInfo(r), in.Challenge, in.Code)
+	if err == nil {
+		err = s.openSession(w, r, res)
+	}
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -147,6 +151,21 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, map[string]any{"ok": true})
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	s.clearSession(w, r)
+	noContent(w)
+}
+
+// logoutEverywhere revokes every session of the user (other devices too).
+func (s *Server) logoutEverywhere(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.RevokeOwnSessions(r.Context(), mustActor(r)); err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.clearSession(w, r)
+	noContent(w)
 }
 
 // ── Administration ───────────────────────────────────────────

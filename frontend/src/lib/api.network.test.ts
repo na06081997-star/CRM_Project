@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, errorMessage, network, setToken } from './api'
+import { api, ApiError, errorMessage, network, setSignedIn } from './api'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const netError = () => new TypeError('Failed to fetch')
@@ -10,7 +10,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.unstubAllGlobals()
-  setToken(null)
+  setSignedIn(false)
 })
 
 describe('network resilience', () => {

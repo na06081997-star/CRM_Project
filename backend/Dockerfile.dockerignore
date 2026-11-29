@@ -8,3 +8,6 @@ backend/bin/
 backend/tmp/
 **/*.test
 **/coverage.out
+backend/**/*_test.go
+backend/**/*test/
+backend/Dockerfile*

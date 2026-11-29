@@ -76,3 +76,43 @@ func TestDuration(t *testing.T) {
 		}
 	}
 }
+
+func TestNoticeHasTenantBrandingAndAClickableButton(t *testing.T) {
+	b := mailer.Brand{AppName: "קהילה+", OrgName: "מינהל קהילתי", LogoURL: "https://crm.example.co.il/brand/logo.png", Color: "#1d4ed8"}
+	link := "https://crm.example.co.il/sign/abc?x=1&y=2"
+	m := mailer.Notice(b, "dana@example.com", "חוזה לחתימה", "שלום דנה,\nפרטים: https://crm.example.co.il/help",
+		&mailer.Action{Label: "קריאה וחתימה", URL: link})
+	for _, want := range []string{
+		`<img src="https://crm.example.co.il/brand/logo.png"`,
+		`alt="מינהל קהילתי"`,
+		`href="https://crm.example.co.il/sign/abc?x=1&amp;y=2"`,
+		`>קריאה וחתימה</a>`,
+		`background:#1d4ed8`,
+		`<a href="https://crm.example.co.il/help"`,
+		"מופעל על ידי",
+	} {
+		if !strings.Contains(m.HTML, want) {
+			t.Errorf("html misses %q", want)
+		}
+	}
+	if strings.Count(m.HTML, `href="https://crm.example.co.il/sign/abc?x=1&amp;y=2"`) != 2 {
+		t.Error("the button and the copy-paste fallback must both link to the action")
+	}
+	if !strings.Contains(m.Text, "קריאה וחתימה:\n"+link) {
+		t.Errorf("text part must carry the link: %q", m.Text)
+	}
+}
+
+func TestNoticeRefusesUnsafeLinksAndColors(t *testing.T) {
+	b := mailer.Brand{AppName: "קהילה+", LogoURL: "javascript:alert(1)", Color: "red;x:y"}
+	m := mailer.Notice(b, "dana@example.com", "s", "<b>hi</b> javascript:alert(1)", &mailer.Action{Label: "x", URL: "javascript:alert(1)"})
+	if strings.Contains(m.HTML, "javascript:alert(1)\"") || strings.Contains(m.HTML, "<img") || strings.Contains(m.HTML, "red;x:y") {
+		t.Fatalf("unsafe link or color rendered: %s", m.HTML)
+	}
+	if strings.Contains(m.HTML, "<b>hi</b>") {
+		t.Fatal("body must be escaped")
+	}
+	if !strings.Contains(m.HTML, "background:#0f766e") {
+		t.Fatal("default color expected")
+	}
+}

@@ -66,7 +66,7 @@ type ChallengeResult struct {
 }
 
 type SessionResult struct {
-	Token       string          `json:"token"`
+	Token       string          `json:"-"` // sent as an HttpOnly cookie only
 	ExpiresAt   time.Time       `json:"expiresAt"`
 	User        domain.User     `json:"user"`
 	Permissions []domain.Action `json:"permissions"`
@@ -239,7 +239,14 @@ func passwordMatches(hash, pw string) bool {
 
 func (s *Service) brand(ctx context.Context) mailer.Brand {
 	org, _ := s.store.Organization(ctx)
-	return mailer.Brand{AppName: s.cfg.AppName, OrgName: org.Name}
+	logo := org.LogoURL
+	if logo == "" {
+		logo = org.MarkURL
+	}
+	if strings.HasPrefix(logo, "/") {
+		logo = s.cfg.PublicURL + logo
+	}
+	return mailer.Brand{AppName: s.cfg.AppName, OrgName: org.Name, LogoURL: logo, Color: org.BrandColor}
 }
 
 // MailBrand is used by the notification e-mails.
@@ -624,6 +631,65 @@ func (s *Service) ResendInvitation(ctx context.Context, actor Actor, id uuid.UUI
 	s.audit(ctx, actor, "user", u.ID, "resend_invitation", map[string]any{"status": inv.Status})
 	u.Invitation = &inv
 	return u, nil
+}
+
+// SendPasswordReset e-mails an active account a reset link on an
+// administrator's request (older links stop working). No password is shown.
+func (s *Service) SendPasswordReset(ctx context.Context, actor Actor, id uuid.UUID) (domain.Invitation, error) {
+	if err := actor.Require(domain.ActManageUsers); err != nil {
+		return domain.Invitation{}, err
+	}
+	if s.mail == nil {
+		return domain.Invitation{}, errMailDisabled
+	}
+	u, err := s.store.UserByID(ctx, id)
+	if err != nil {
+		return domain.Invitation{}, err
+	}
+	if u.Role == domain.RoleSuperAdmin && actor.User.Role != domain.RoleSuperAdmin {
+		return domain.Invitation{}, domain.ErrForbidden
+	}
+	v := domain.NewValidation()
+	switch {
+	case !u.IsActive:
+		v.Add("status", "החשבון מושבת – הפעילו אותו קודם")
+	case u.Status != domain.AccountActive || !u.HasPassword:
+		v.Add("status", "החשבון עוד לא הופעל – שלחו הזמנה מחדש במקום איפוס")
+	case !UsableEmail(u.Email):
+		v.Add("email", "לחשבון אין כתובת אימייל תקינה – עדכנו אותה קודם")
+	}
+	if err := v.OrNil(); err != nil {
+		return domain.Invitation{}, err
+	}
+	if last, err := s.store.LatestToken(ctx, u.ID, purposeReset); err == nil {
+		if wait := last.CreatedAt.Add(s.cfg.Auth.ResendCooldown).Sub(s.now()); wait > 0 {
+			e := authErr(http.StatusTooManyRequests, "resend_too_soon", "קישור איפוס נשלח הרגע – אפשר לשלוח שוב בעוד מספר שניות")
+			e.RetryAfter = int(wait.Seconds()) + 1
+			return domain.Invitation{}, e
+		}
+	}
+	raw, hash, err := newSecret()
+	if err != nil {
+		return domain.Invitation{}, err
+	}
+	now := s.now()
+	tok, err := s.store.CreateToken(ctx, u.ID, purposeReset, hash, now.Add(s.cfg.Auth.ResetTTL), now, actor.ID())
+	if err != nil {
+		return domain.Invitation{}, err
+	}
+	if err := s.mail.Send(ctx, mailer.PasswordReset(s.brand(ctx), u.Email, u.FullName, s.link("/reset", raw), s.cfg.Auth.ResetTTL)); err != nil {
+		slog.Warn("auth: reset e-mail not sent", "user", u.ID, "temporary", mailer.IsTemporary(err), "err", err)
+		reason := err.Error()
+		tok.DeliveryError = &reason
+	} else {
+		sent := s.now()
+		tok.SentAt = &sent
+	}
+	if err := s.store.MarkTokenDelivery(ctx, tok.ID, tok.SentAt, tok.DeliveryError); err != nil {
+		return domain.Invitation{}, err
+	}
+	s.audit(ctx, actor, "user", u.ID, "send_password_reset", map[string]any{"sent": tok.SentAt != nil})
+	return invitationOf(tok, s.now()), nil
 }
 
 // sendInvitation stores a fresh link and e-mails it. An SMTP refusal is

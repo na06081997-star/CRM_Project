@@ -175,6 +175,13 @@ func (s *Service) SubmitRequest(ctx context.Context, actor Actor, in RequestInpu
 	}
 	s.audit(ctx, actor, "request", req.ID, "submit", map[string]any{"title": req.Title, "room": req.RoomName})
 	s.emit(ctx, EvRequestChanged, map[string]any{"action": "created", "id": req.ID}, realtime.TopicStaff)
+	who := req.ContactName
+	if who == "" {
+		who = actor.User.FullName
+	}
+	s.notifyManagers(ctx, NRequestNew, "בקשה חדשה להזמנה – "+req.Title,
+		fmt.Sprintf("%s ביקש/ה את %s בתאריך %s:\n%s\nלאישור או דחייה: מסך הזמנות ובקשות.",
+			who, req.RoomName, req.StartsAt.In(s.loc).Format("02/01/2006 15:04"), req.Title))
 	return req, nil
 }
 
@@ -338,9 +345,9 @@ func (s *Service) ReviewRequest(ctx context.Context, actor Actor, id uuid.UUID, 
 			if req.FinalPrice != nil && *req.FinalPrice > 0 {
 				msg += fmt.Sprintf("\nסכום לתשלום: ₪%.2f", *req.FinalPrice)
 			}
-			s.notifyUser(requester, "בקשתך אושרה ✅", msg)
+			s.notifyIf(ctx, NRequestReviewed, requester, "בקשתך אושרה ✅", msg)
 		} else {
-			s.notifyUser(requester, "עדכון לגבי בקשתך",
+			s.notifyIf(ctx, NRequestReviewed, requester, "עדכון לגבי בקשתך",
 				fmt.Sprintf("שלום %s,\nלצערנו בקשתך \"%s\" בתאריך %s לא אושרה.\nסיבה: %s", requester.FullName, req.Title, when, req.RejectionReason))
 		}
 	}
@@ -415,9 +422,13 @@ func (s *Service) SearchAvailability(ctx context.Context, q AvailabilityQuery) (
 	}
 
 	var wStart, wEnd time.Time
+	var catalog equipmentCatalog
 	if q.From != "" && q.To != "" {
 		wStart, _ = clockOn(day, q.From, s.loc)
 		wEnd, _ = clockOn(day, q.To, s.loc)
+		if catalog, err = s.equipmentCatalog(ctx); err != nil {
+			return nil, err
+		}
 	}
 
 	out := []RoomAvailability{}
@@ -440,9 +451,8 @@ func (s *Service) SearchAvailability(ctx context.Context, q AvailabilityQuery) (
 			cand := domain.Booking{RoomID: r.ID, StartsAt: wStart, EndsAt: wEnd, BufferMinutes: r.BufferMinutes, Status: domain.StatusPending}
 			free := len(domain.FindConflicts(cand, byRoom[r.ID])) == 0 && domain.WithinOpeningHours(wStart, wEnd, b.OpensAt, b.ClosesAt, s.loc) && wStart.After(s.now())
 			ra.WindowFree = &free
-			if q, err := s.QuoteBooking(ctx, r.ID, domain.BookingRental, wStart, wEnd, nil); err == nil {
-				ra.EstimatedCost = &q.Total
-			}
+			cost := catalog.quote(r, domain.BookingRental, wStart, wEnd, nil).Total
+			ra.EstimatedCost = &cost
 		}
 		out = append(out, ra)
 	}

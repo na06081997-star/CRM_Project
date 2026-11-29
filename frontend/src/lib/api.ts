@@ -18,14 +18,14 @@ export class ApiError extends Error {
   }
 }
 
-let token: string | null = null
+// The session itself is an HttpOnly cookie the browser sends on its own:
+// scripts never see it. This flag only says whether a session is open, so a
+// 401 can sign the page out.
+let signedIn = false
 let onUnauthorized: (() => void) | null = null
 
-export function setToken(t: string | null) {
-  token = t
-}
-export function getToken() {
-  return token
+export function setSignedIn(v: boolean) {
+  signedIn = v
 }
 export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn
@@ -97,19 +97,22 @@ async function warmUp() {
   }
 }
 
-function authHeaders(): Record<string, string> {
-  return token ? { Authorization: `Bearer ${token}` } : {}
+/** Double-submit CSRF: changes echo the readable crm_csrf cookie in a header. */
+function csrfHeaders(method: string): Record<string, string> {
+  if (method === 'GET' || method === 'HEAD') return {}
+  const m = /(?:^|;\s*)crm_csrf=([^;]+)/.exec(document.cookie)
+  return m ? { 'X-CSRF-Token': decodeURIComponent(m[1]) } : {}
 }
 
 async function request<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
-  const headers = authHeaders()
+  const headers = csrfHeaders(method)
   let payload: BodyInit | undefined
   if (body instanceof FormData) payload = body
   else if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     payload = JSON.stringify(body)
   }
-  const res = await send(`/api${path}${qs(query)}`, { method, headers, body: payload })
+  const res = await send(`/api${path}${qs(query)}`, { method, headers, body: payload, credentials: 'same-origin' })
   if (res.status === 204) return undefined as T
   const text = await res.text()
   let data: unknown
@@ -119,7 +122,7 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
     data = undefined
   }
   if (!res.ok) {
-    if (res.status === 401 && token && onUnauthorized) onUnauthorized()
+    if (res.status === 401 && signedIn && onUnauthorized) onUnauthorized()
     throw new ApiError(res.status, (data as object) || { message: `שגיאת שרת (${res.status})` })
   }
   return data as T
@@ -134,9 +137,9 @@ export const api = {
 
 export const publicFileUrl = (id: string) => `/api/public/files/${id}`
 
-/** Opens a private attachment (fetched with the auth header) in a new tab. */
+/** Opens a private attachment (fetched with the session cookie) in a new tab. */
 export async function openFile(id: string) {
-  const res = await send(`/api/files/${id}`, { headers: authHeaders() })
+  const res = await send(`/api/files/${id}`, { credentials: 'same-origin' })
   if (!res.ok) throw new ApiError(res.status, { message: 'לא ניתן לפתוח את הקובץ' })
   const url = URL.createObjectURL(await res.blob())
   window.open(url, '_blank', 'noopener')
@@ -145,7 +148,7 @@ export async function openFile(id: string) {
 
 /** Fetch a generated file (e.g. an Excel export) with the session and save it under the server's name. */
 export async function download(path: string, query: Query | undefined, fallbackName: string) {
-  const res = await send(`/api${path}${qs(query)}`, { headers: authHeaders() })
+  const res = await send(`/api${path}${qs(query)}`, { credentials: 'same-origin' })
   if (!res.ok) {
     let body: object | undefined
     try {
@@ -153,7 +156,7 @@ export async function download(path: string, query: Query | undefined, fallbackN
     } catch {
       body = undefined
     }
-    if (res.status === 401 && token && onUnauthorized) onUnauthorized()
+    if (res.status === 401 && signedIn && onUnauthorized) onUnauthorized()
     throw new ApiError(res.status, body || { message: `שגיאת שרת (${res.status})` })
   }
   const m = /filename\*=UTF-8''([^;]+)/i.exec(res.headers.get('Content-Disposition') ?? '')

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -119,18 +120,35 @@ func (s *Service) QuoteBooking(ctx context.Context, roomID uuid.UUID, typ domain
 	if err != nil {
 		return domain.PriceQuote{}, err
 	}
-	items, err := s.store.ListEquipment(ctx)
+	catalog, err := s.equipmentCatalog(ctx)
 	if err != nil {
 		return domain.PriceQuote{}, err
 	}
-	prices, labels := map[string]float64{}, map[string]string{}
-	for _, it := range items {
-		prices[it.Code], labels[it.Code] = it.FlatPrice, it.Label
+	return catalog.quote(room, typ, start, end, equipment), nil
+}
+
+type equipmentCatalog struct {
+	prices map[string]float64
+	labels map[string]string
+}
+
+func (s *Service) equipmentCatalog(ctx context.Context) (equipmentCatalog, error) {
+	items, err := s.store.ListEquipment(ctx)
+	if err != nil {
+		return equipmentCatalog{}, err
 	}
+	c := equipmentCatalog{prices: make(map[string]float64, len(items)), labels: make(map[string]string, len(items))}
+	for _, it := range items {
+		c.prices[it.Code], c.labels[it.Code] = it.FlatPrice, it.Label
+	}
+	return c, nil
+}
+
+func (c equipmentCatalog) quote(room domain.Room, typ domain.BookingType, start, end time.Time, equipment []string) domain.PriceQuote {
 	return domain.Quote(domain.PriceInput{
 		Type: typ, HourlyRate: room.HourlyRate, MinHours: room.MinHours,
-		Start: start, End: end, Equipment: equipment, EquipmentPrices: prices, EquipmentLabels: labels,
-	}), nil
+		Start: start, End: end, Equipment: equipment, EquipmentPrices: c.prices, EquipmentLabels: c.labels,
+	})
 }
 
 // CheckConflicts previews collisions for a prospective booking (excludeID = the booking being edited).
@@ -197,6 +215,12 @@ func (s *Service) CreateBooking(ctx context.Context, actor Actor, in BookingInpu
 
 	var res CreateResult
 	err = s.store.InTx(ctx, func(tx *store.Store) error {
+		// One locked read covers the whole series instead of one per week.
+		last := starts[len(starts)-1].Add(duration + time.Duration(buffer)*time.Minute)
+		existing, err := tx.BlockingBookings(ctx, room.ID, starts[0].Add(-4*time.Hour), last)
+		if err != nil {
+			return err
+		}
 		for _, st := range starts {
 			b := domain.Booking{
 				RoomID: room.ID, Title: in.Title, Type: in.Type, Status: in.Status,
@@ -205,10 +229,6 @@ func (s *Service) CreateBooking(ctx context.Context, actor Actor, in BookingInpu
 				SeriesID: seriesID, Attendees: in.Attendees, Equipment: in.Equipment, Price: price,
 				TablesCount: in.TablesCount, ChairsCount: in.ChairsCount,
 				Notes: in.Notes, InternalNotes: in.InternalNotes, CreatedBy: actor.ID(),
-			}
-			existing, err := tx.BlockingBookings(ctx, room.ID, b.StartsAt.Add(-4*time.Hour), b.BlockedUntil())
-			if err != nil {
-				return err
 			}
 			if conflicts := domain.FindConflicts(b, existing); len(conflicts) > 0 && b.Status.Blocks() {
 				if in.SkipConflicts {
@@ -225,16 +245,22 @@ func (s *Service) CreateBooking(ctx context.Context, actor Actor, in BookingInpu
 				return err
 			}
 			res.Created = append(res.Created, created)
+			existing = append(existing, created)
 		}
 		return nil
 	})
 	if err != nil {
 		return CreateResult{}, err
 	}
-	for _, b := range res.Created {
-		s.audit(ctx, actor, "booking", b.ID, "create", map[string]any{"title": b.Title, "room": b.RoomName, "startsAt": b.StartsAt})
+	ids, data := make([]uuid.UUID, len(res.Created)), make([]any, len(res.Created))
+	for i, b := range res.Created {
+		ids[i], data[i] = b.ID, map[string]any{"title": b.Title, "room": b.RoomName, "startsAt": b.StartsAt}
+	}
+	if err := s.store.AuditMany(ctx, actor.ID(), "booking", "create", ids, data); err != nil {
+		slog.Error("audit write failed", "entity", "booking", "action", "create", "err", err)
 	}
 	s.bookingChanged(ctx, "created", res.Created...)
+	s.notifyBookingCreated(ctx, res.Created)
 	return res, nil
 }
 
@@ -245,13 +271,14 @@ func (s *Service) UpdateBooking(ctx context.Context, actor Actor, id uuid.UUID, 
 	if err := in.normalize(); err != nil {
 		return domain.Booking{}, err
 	}
-	var updated domain.Booking
+	var before, updated domain.Booking
 	var dropped []domain.Task
 	err := s.store.InTx(ctx, func(tx *store.Store) error {
 		cur, err := tx.BookingByID(ctx, id)
 		if err != nil {
 			return err
 		}
+		before = cur
 		room, err := tx.RoomByID(ctx, in.RoomID)
 		if err != nil {
 			return err
@@ -294,6 +321,7 @@ func (s *Service) UpdateBooking(ctx context.Context, actor Actor, id uuid.UUID, 
 	s.bookingTasksCancelled(ctx, dropped)
 	s.audit(ctx, actor, "booking", id, "update", map[string]any{"title": updated.Title, "startsAt": updated.StartsAt, "status": updated.Status})
 	s.bookingChanged(ctx, "updated", updated)
+	s.notifyBookingUpdated(ctx, before, updated)
 	return updated, nil
 }
 
@@ -328,6 +356,12 @@ func (s *Service) CancelBooking(ctx context.Context, actor Actor, id uuid.UUID, 
 			return err
 		}
 	}
+	live := make([]domain.Booking, 0, len(targets))
+	for _, t := range targets {
+		if t.Status.Blocks() {
+			live = append(live, t)
+		}
+	}
 	var dropped []domain.Task
 	err = s.store.InTx(ctx, func(tx *store.Store) error {
 		dropped, err = cancelBookings(ctx, tx, targets)
@@ -342,6 +376,7 @@ func (s *Service) CancelBooking(ctx context.Context, actor Actor, id uuid.UUID, 
 		s.audit(ctx, actor, "booking", targets[i].ID, "cancel", map[string]any{"title": targets[i].Title})
 	}
 	s.bookingChanged(ctx, "cancelled", targets...)
+	s.notifyBookingsCancelled(ctx, live)
 	return nil
 }
 
@@ -391,13 +426,26 @@ func cancelBookings(ctx context.Context, tx *store.Store, bs []domain.Booking) (
 
 // bookingTasksCancelled tells workers that their task for a cancelled booking is off.
 func (s *Service) bookingTasksCancelled(ctx context.Context, tasks []domain.Task) {
+	var assignees []uuid.UUID
+	for _, t := range tasks {
+		if t.AssigneeID != nil {
+			assignees = append(assignees, *t.AssigneeID)
+		}
+	}
+	users := map[uuid.UUID]domain.User{}
+	if len(assignees) > 0 {
+		var err error
+		if users, err = s.store.UsersByIDs(ctx, assignees); err != nil {
+			slog.Error("cancelled booking tasks: assignees", "err", err)
+		}
+	}
 	for _, t := range tasks {
 		s.taskChanged(ctx, t)
 		if t.AssigneeID == nil {
 			continue
 		}
-		if u, err := s.store.UserByID(ctx, *t.AssigneeID); err == nil {
-			s.notifyUser(u, "משימה בוטלה", fmt.Sprintf("ההזמנה בוטלה ולכן המשימה \"%s\" (%s) אינה נדרשת עוד.", t.Title, t.DueAt.In(s.loc).Format("02/01 15:04")))
+		if u, ok := users[*t.AssigneeID]; ok {
+			s.notifyIf(ctx, NTaskCancelled, u, "משימה בוטלה", fmt.Sprintf("ההזמנה בוטלה ולכן המשימה \"%s\" (%s) אינה נדרשת עוד.", t.Title, t.DueAt.In(s.loc).Format("02/01 15:04")))
 		}
 	}
 }

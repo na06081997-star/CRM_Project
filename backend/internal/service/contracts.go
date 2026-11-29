@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/na06081997-star/CRM_Project/backend/internal/domain"
+	"github.com/na06081997-star/CRM_Project/backend/internal/mailer"
 	"github.com/na06081997-star/CRM_Project/backend/internal/notify"
 	"github.com/na06081997-star/CRM_Project/backend/internal/realtime"
 	"github.com/na06081997-star/CRM_Project/backend/internal/store"
@@ -155,6 +156,14 @@ func randomToken() (string, error) {
 }
 
 // signURL is the public signing page; the first CORS origin is the site URL.
+// subjectWithOrg appends the organisation name when there is one.
+func subjectWithOrg(subject, org string) string {
+	if org = strings.TrimSpace(org); org != "" {
+		return subject + " – " + org
+	}
+	return subject
+}
+
 func (s *Service) signURL(token string) string {
 	base := ""
 	if len(s.cfg.CORSOrigins) > 0 {
@@ -178,9 +187,10 @@ func (s *Service) sendContract(ctx context.Context, c domain.Contract, u domain.
 	}
 	s.prepareSignature(ctx, c, u, expires)
 	org, _ := s.store.Organization(ctx)
-	s.notifyUser(u, "חוזה לחתימה – "+org.Name,
-		fmt.Sprintf("שלום %s,\nמצורף קישור לחתימה דיגיטלית על \"%s\":\n%s\nלאחר החתימה החשבון שלך במערכת ייפתח. הקישור בתוקף עד %s.",
-			u.FullName, c.Title, s.signURL(c.Token), expires.In(s.loc).Format("02/01/2006")))
+	s.notifyAction(notify.Recipient{UserID: &u.ID, Name: u.FullName, Email: u.Email}, subjectWithOrg("חוזה לחתימה", org.Name),
+		fmt.Sprintf("שלום %s,\nהוכן עבורך \"%s\" לחתימה דיגיטלית.\nלחצו על הכפתור כדי לקרוא את ההסכם ולחתום עליו. לאחר החתימה החשבון שלך במערכת ייפתח.\nהקישור בתוקף עד %s.",
+			u.FullName, c.Title, expires.In(s.loc).Format("02/01/2006")),
+		&mailer.Action{Label: "קריאה וחתימה על ההסכם", URL: s.signURL(c.Token)})
 	return nil
 }
 
@@ -433,7 +443,7 @@ func (s *Service) completeContract(ctx context.Context, c domain.Contract, name,
 				fmt.Sprintf("שלום %s,\nהחוזה \"%s\" נחתם והחשבון שלך במערכת פעיל.\nכניסה: %s (שם משתמש: %s)", u.FullName, c.Title, site, u.Username))
 		}
 	}
-	s.notifyManagers(ctx, "חוזה נחתם", fmt.Sprintf("%s חתם/ה על \"%s\". החשבון הופעל.", c.UserName, c.Title))
+	s.notifyManagers(ctx, NContractSigned, "חוזה נחתם", fmt.Sprintf("%s חתם/ה על \"%s\". החשבון הופעל.", c.UserName, c.Title))
 	s.emit(ctx, EvUserChanged, map[string]any{"id": c.UserID}, realtime.TopicStaff)
 	return nil
 }

@@ -18,6 +18,8 @@ const Users = lazy(() => import('./pages/admin/UsersPage').then((m) => ({ defaul
 const Settings = lazy(() => import('./pages/admin/SettingsPage').then((m) => ({ default: m.SettingsPage })))
 const Tasks = lazy(() => import('./pages/admin/TasksPage').then((m) => ({ default: m.TasksPage })))
 const SignageAdmin = lazy(() => import('./pages/admin/SignageAdminPage').then((m) => ({ default: m.SignageAdminPage })))
+const McpAdmin = lazy(() => import('./pages/admin/McpPage'))
+const AuditAdmin = lazy(() => import('./pages/admin/AuditPage'))
 const PortalLayout = lazy(() => import('./pages/portal/PortalLayout').then((m) => ({ default: m.PortalLayout })))
 const PortalHome = lazy(() => import('./pages/portal/HomePage').then((m) => ({ default: m.HomePage })))
 const PortalSearch = lazy(() => import('./pages/portal/SearchPage').then((m) => ({ default: m.SearchPage })))
@@ -96,6 +98,8 @@ export function App() {
           <Route path="settings" element={<Settings />} />
           <Route path="tasks" element={<Tasks />} />
           <Route path="signage" element={<SignageAdmin />} />
+          <Route path="mcp" element={<McpAdmin />} />
+          <Route path="audit" element={<AuditAdmin />} />
         </Route>
 
         <Route path="/rakaz/*" element={<Navigate to="/portal" replace />} />
