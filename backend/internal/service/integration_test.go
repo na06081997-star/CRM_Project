@@ -182,6 +182,17 @@ func TestRequestApprovalFlowAndPayments(t *testing.T) {
 	room := hall(t, st)
 	start := time.Now().AddDate(0, 1, 0)
 	start = time.Date(start.Year(), start.Month(), start.Day(), 18, 0, 0, 0, svc.loc)
+	// The demo data has weekly evening activities: take the first free evening.
+	for {
+		c, err := svc.CheckConflicts(ctx, room.ID, start, start.Add(3*time.Hour), uuid.Nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c) == 0 {
+			break
+		}
+		start = start.AddDate(0, 0, 1)
+	}
 
 	req, err := svc.SubmitRequest(ctx, user, RequestInput{RoomID: room.ID, Title: "אירוסין", StartsAt: start, EndsAt: start.Add(3 * time.Hour), Attendees: 50})
 	if err != nil {
