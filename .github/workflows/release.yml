@@ -19,3 +19,6 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          # main is production; without this, release-please uses the repository's
+          # default branch (develop / release-0.x) and opens its release PR there.
+          target-branch: main
