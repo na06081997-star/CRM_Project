@@ -291,18 +291,19 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
-		Name: "resolve_cancellation", Write: true, Description: "Accept or refuse a coordinator's cancellation request on a booking.",
-		Schema: object(props{"bookingId": id("booking"), "approve": boolean("true cancels the booking"), "note": str("answer sent to the requester")}, "bookingId", "approve"),
+		Name: "resolve_cancellation", Write: true, Description: "Accept or refuse a coordinator's cancellation request on a booking. On a weekly series, scope series cancels this meeting and every later one.",
+		Schema: object(props{"bookingId": id("booking"), "approve": boolean("true cancels the booking"), "note": str("answer sent to the requester"), "scope": enum("default one", "one", "series")}, "bookingId", "approve"),
 		Run: func(ctx context.Context, s *Server, a service.Actor, raw json.RawMessage) (any, error) {
 			in, err := args[struct {
 				BookingID uuid.UUID `json:"bookingId"`
 				Approve   bool      `json:"approve"`
 				Note      string    `json:"note"`
+				Scope     string    `json:"scope"`
 			}](raw)
 			if err != nil {
 				return nil, err
 			}
-			if err := s.svc.ResolveCancellation(ctx, a, in.BookingID, in.Approve, in.Note); err != nil {
+			if err := s.svc.ResolveCancellation(ctx, a, in.BookingID, in.Approve, in.Note, in.Scope); err != nil {
 				return nil, err
 			}
 			return map[string]bool{"resolved": true, "cancelled": in.Approve}, nil

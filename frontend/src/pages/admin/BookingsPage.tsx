@@ -2,7 +2,7 @@ import clsx from 'clsx'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { addDays, startOfDay } from 'date-fns'
 import { AlertTriangle, Check, CheckCircle2, ClipboardList, Mail, Phone, Search, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Attachments } from '@/components/Attachments'
 import { needsSummary } from '@/components/NeedsChecklist'
@@ -17,9 +17,41 @@ import { BookingDialog } from '../calendar/BookingDialog'
 
 const statusTone: Record<RequestStatus, 'amber' | 'green' | 'red' | 'gray'> = { pending: 'amber', approved: 'green', rejected: 'red', cancelled: 'gray' }
 
+/** Open cancellation requests; shared by the tab count, the sidebar badge and the list. */
+export function useCancelRequests(enabled = true) {
+  return useQuery({
+    queryKey: ['bookings', 'cancel-requests'],
+    queryFn: () => api.get<Booking[]>('/bookings', { cancelRequested: 'true' }),
+    enabled,
+  })
+}
+
+function TabCount({ n }: { n?: number }) {
+  if (!n) return null
+  return (
+    <span aria-label={`${n} ממתינות`} className="ms-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1.5 text-[11px] font-bold leading-none text-white">
+      {n}
+    </span>
+  )
+}
+
+function tabLabel(text: string, n?: number): ReactNode {
+  return (
+    <span className="inline-flex items-center">
+      {text}
+      <TabCount n={n} />
+    </span>
+  )
+}
+
 export function BookingsPage() {
   const [params, setParams] = useSearchParams()
   const tab = (params.get('tab') as 'requests' | 'cancellations' | 'bookings') || 'requests'
+  const cancels = useCancelRequests()
+  const pending = useQuery({
+    queryKey: ['requests', 'pending'],
+    queryFn: () => api.get<BookingRequest[]>('/requests', { status: 'pending' }),
+  })
   return (
     <div>
       <PageHeader
@@ -30,15 +62,15 @@ export function BookingsPage() {
             value={tab}
             onChange={(v) => setParams({ tab: v })}
             items={[
-              { value: 'requests', label: 'בקשות מהפורטל' },
-              { value: 'cancellations', label: 'בקשות ביטול' },
+              { value: 'requests', label: tabLabel('בקשות מהפורטל', pending.data?.length) },
+              { value: 'cancellations', label: tabLabel('בקשות ביטול', cancels.data?.length) },
               { value: 'bookings', label: 'כל ההזמנות' },
             ]}
           />
         }
       />
       {tab === 'requests' && <Requests initial={params.get('request')} />}
-      {tab === 'cancellations' && <Cancellations />}
+      {tab === 'cancellations' && <Cancellations focus={params.get('booking')} />}
       {tab === 'bookings' && <AllBookings />}
     </div>
   )
@@ -54,12 +86,14 @@ function Requests({ initial }: { initial: string | null }) {
     queryFn: () => api.get<BookingRequest[]>('/requests', { status: status || undefined }),
   })
   useEffect(() => {
-    if (initial && !open) {
+    if (initial && !open && !isLoading) {
       const r = data.find((x) => x.id === initial)
       if (r) setOpen(r)
+      // A linked request already handled is not in the pending list: look in all of them.
+      else if (status === 'pending') setStatus('')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial, data])
+  }, [initial, data, isLoading])
 
   return (
     <>
@@ -410,17 +444,22 @@ function AllBookings() {
 
 // ── Cancellation requests (from coordinators / portal users) ──
 
-function Cancellations() {
+type CancelScope = 'one' | 'series'
+
+function Cancellations({ focus }: { focus: string | null }) {
   const qc = useQueryClient()
   const [notes, setNotes] = useState<Record<string, string>>({})
-  const { data = [], isLoading } = useQuery({
-    queryKey: ['bookings', 'cancel-requests'],
-    queryFn: () => api.get<Booking[]>('/bookings', { cancelRequested: 'true' }),
-  })
+  const [scopes, setScopes] = useState<Record<string, CancelScope>>({})
+  const focused = useRef<HTMLElement | null>(null)
+  const { data = [], isLoading } = useCancelRequests()
+  useEffect(() => {
+    focused.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+  }, [focus, data.length])
   const resolve = useMutation({
-    mutationFn: ({ id, approve }: { id: string; approve: boolean }) => api.post(`/bookings/${id}/cancel-request/resolve`, { approve, note: notes[id] ?? '' }),
+    mutationFn: ({ id, approve }: { id: string; approve: boolean }) =>
+      api.post(`/bookings/${id}/cancel-request/resolve`, { approve, note: notes[id] ?? '', ...(approve ? { scope: scopes[id] ?? 'one' } : {}) }),
     onSuccess: (_, v) => {
-      toast.success(v.approve ? 'ההזמנה בוטלה והחדר שוחרר' : 'בקשת הביטול נדחתה – ההזמנה בתוקף')
+      toast.success(v.approve ? (scopes[v.id] === 'series' ? 'כל המפגשים מהמועד הזה והלאה בוטלו' : 'ההזמנה בוטלה והחדר שוחרר') : 'בקשת הביטול נדחתה – ההזמנה בתוקף')
       for (const k of ['bookings', 'dashboard', 'requests']) qc.invalidateQueries({ queryKey: [k] })
     },
     onError: (e) => toast.error(errorMessage(e)),
@@ -434,31 +473,53 @@ function Cancellations() {
     )
   return (
     <div className="grid gap-3 md:grid-cols-2">
-      {data.map((b) => (
-        <article key={b.id} className="card p-4">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <p className="truncate font-semibold">{b.title}</p>
-              <p className="text-xs text-muted">
-                {b.roomName} · {dateShort(b.startsAt)} · {timeRange(b.startsAt, b.endsAt)}
-              </p>
-              <p className="text-xs text-muted">{b.coordinatorName ? `רכז: ${b.coordinatorName}` : b.customerName}</p>
+      {data.map((b) => {
+        const isFocus = b.id === focus
+        const scope = scopes[b.id] ?? 'one'
+        return (
+          <article
+            key={b.id}
+            ref={isFocus ? (el) => void (focused.current = el) : undefined}
+            aria-current={isFocus ? 'true' : undefined}
+            className={clsx('card p-4', isFocus && 'ring-2 ring-brand')}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate font-semibold">{b.title}</p>
+                <p className="text-xs text-muted">
+                  {b.roomName} · {dateShort(b.startsAt)} · {timeRange(b.startsAt, b.endsAt)}
+                </p>
+                <p className="text-xs text-muted">{b.coordinatorName ? `רכז: ${b.coordinatorName}` : b.customerName}</p>
+              </div>
+              <Badge tone="red">ביטול ממתין</Badge>
             </div>
-            <Badge tone="red">ביטול ממתין</Badge>
-          </div>
-          <p className="mt-3 rounded-xl bg-subtle p-3 text-sm">“{b.cancelRequestReason}”</p>
-          {b.cancelRequestedAt && <p className="mt-1 text-[11px] text-muted">התבקש {relative(b.cancelRequestedAt)}</p>}
-          <Input className="mt-3" placeholder="הערה למבקש/ת (לא חובה)" value={notes[b.id] ?? ''} onChange={(e) => setNotes({ ...notes, [b.id]: e.target.value })} />
-          <div className="mt-3 flex justify-end gap-2">
-            <Button variant="secondary" size="sm" icon={<X className="h-4 w-4" />} loading={resolve.isPending && resolve.variables?.id === b.id && !resolve.variables.approve} onClick={() => resolve.mutate({ id: b.id, approve: false })}>
-              דחיית הביטול
-            </Button>
-            <Button variant="danger" size="sm" icon={<Check className="h-4 w-4" />} loading={resolve.isPending && resolve.variables?.id === b.id && resolve.variables.approve} onClick={() => resolve.mutate({ id: b.id, approve: true })}>
-              אישור ביטול
-            </Button>
-          </div>
-        </article>
-      ))}
+            <p className="mt-3 rounded-xl bg-subtle p-3 text-sm">“{b.cancelRequestReason}”</p>
+            {b.cancelRequestedAt && <p className="mt-1 text-[11px] text-muted">התבקש {relative(b.cancelRequestedAt)}</p>}
+            {b.seriesId && (
+              <fieldset className="mt-3 rounded-xl border border-line p-3 text-sm">
+                <legend className="px-1 text-xs text-muted">מפגש קבוע (חוג שבועי) – מה לבטל?</legend>
+                <label className="flex cursor-pointer items-center gap-2 py-1">
+                  <input type="radio" name={`scope-${b.id}`} checked={scope === 'one'} onChange={() => setScopes({ ...scopes, [b.id]: 'one' })} className="h-4 w-4 accent-[rgb(var(--brand))]" />
+                  רק המפגש הזה ({fmt(b.startsAt, 'dd.MM')})
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 py-1">
+                  <input type="radio" name={`scope-${b.id}`} checked={scope === 'series'} onChange={() => setScopes({ ...scopes, [b.id]: 'series' })} className="h-4 w-4 accent-[rgb(var(--brand))]" />
+                  כל המפגשים מ-{fmt(b.startsAt, 'dd.MM')} והלאה
+                </label>
+              </fieldset>
+            )}
+            <Input className="mt-3" placeholder="הערה למבקש/ת (לא חובה)" value={notes[b.id] ?? ''} onChange={(e) => setNotes({ ...notes, [b.id]: e.target.value })} />
+            <div className="mt-3 flex flex-wrap justify-end gap-2">
+              <Button variant="secondary" size="sm" icon={<X className="h-4 w-4" />} loading={resolve.isPending && resolve.variables?.id === b.id && !resolve.variables.approve} onClick={() => resolve.mutate({ id: b.id, approve: false })}>
+                דחיית הביטול
+              </Button>
+              <Button variant="danger" size="sm" icon={<Check className="h-4 w-4" />} loading={resolve.isPending && resolve.variables?.id === b.id && resolve.variables.approve} onClick={() => resolve.mutate({ id: b.id, approve: true })}>
+                {scope === 'series' ? 'אישור ביטול הסדרה' : 'אישור ביטול'}
+              </Button>
+            </div>
+          </article>
+        )
+      })}
     </div>
   )
 }

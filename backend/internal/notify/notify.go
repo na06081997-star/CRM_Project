@@ -26,6 +26,7 @@ type Message struct {
 	Subject string
 	Body    string
 	Action  *mailer.Action // main button of the e-mail
+	Link    string         // in-app path of the subject, opened from the bell
 }
 
 // Channel sends a message. It returns ErrNoAddress when the recipient has no
@@ -71,7 +72,7 @@ func (d *Dispatcher) Send(ctx context.Context, m Message) error {
 		if errors.Is(err, ErrNoAddress) {
 			continue
 		}
-		n := domain.Notification{UserID: m.To.UserID, Channel: ch.Name(), Recipient: addr, Subject: m.Subject, Body: m.Body}
+		n := domain.Notification{UserID: m.To.UserID, Channel: ch.Name(), Recipient: addr, Subject: m.Subject, Body: m.Body, Link: m.Link}
 		if err != nil {
 			n.Status, n.Error = "failed", err.Error()
 			errs = append(errs, fmt.Errorf("%s: %w", ch.Name(), err))

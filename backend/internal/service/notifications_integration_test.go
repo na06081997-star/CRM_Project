@@ -23,15 +23,15 @@ func outbox(svc *Service) []sentMsg {
 	defer rec.mu.Unlock()
 	out := make([]sentMsg, len(rec.sent))
 	for i, m := range rec.sent {
-		out[i] = sentMsg{To: m.To.Email, Subject: m.Subject, Body: m.Body, Action: m.Action}
+		out[i] = sentMsg{To: m.To.Email, Subject: m.Subject, Body: m.Body, Action: m.Action, Link: m.Link}
 	}
 	rec.sent = nil
 	return out
 }
 
 type sentMsg struct {
-	To, Subject, Body string
-	Action            *mailer.Action
+	To, Subject, Body, Link string
+	Action                  *mailer.Action
 }
 
 func sentTo(msgs []sentMsg, email, subject string) []sentMsg {
@@ -316,5 +316,52 @@ func TestDailyDigestOfWaitingRequests(t *testing.T) {
 	svc.SendRequestsDigest(ctx)
 	if got := sentTo(outbox(svc), "shiri@matnas.local", "ממתינות"); len(got) != 0 {
 		t.Fatal("one digest per day")
+	}
+}
+
+// The e-mail button and the bell lead straight to the request to handle.
+func TestManagerNotificationsLinkToTheRequest(t *testing.T) {
+	svc, st := setup(t)
+	svc.cfg.PublicURL = "https://crm.kehila-test.co.il"
+	ctx := context.Background()
+	admin := actor(t, st, "shiri@matnas.local")
+	dana := actor(t, st, "dana@example.com")
+	room := hall(t, st)
+	outbox(svc)
+
+	start := localAt(svc, 104, 11)
+	req, err := svc.SubmitRequest(ctx, dana, RequestInput{RoomID: room.ID, Title: "יום הולדת", StartsAt: start,
+		EndsAt: start.Add(2 * time.Hour), Attendees: 20, Phone: "050-7777777", Route: "rental"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantReq := "/admin/bookings?tab=requests&request=" + req.ID.String()
+	got := sentTo(outbox(svc), "shiri@matnas.local", "בקשה חדשה")
+	if len(got) != 1 || got[0].Link != wantReq || got[0].Action == nil || got[0].Action.URL != svc.cfg.PublicURL+wantReq {
+		t.Fatalf("new request should link to %s: %+v", wantReq, got)
+	}
+
+	res, err := svc.ReviewRequest(ctx, admin, req.ID, ReviewDecision{Approve: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbox(svc)
+	if err := svc.RequestCancellation(ctx, dana, *res.BookingID, "שינוי תוכניות"); err != nil {
+		t.Fatal(err)
+	}
+	wantCancel := "/admin/bookings?tab=cancellations&booking=" + res.BookingID.String()
+	got = sentTo(outbox(svc), "shiri@matnas.local", "בקשת ביטול")
+	if len(got) != 1 || got[0].Link != wantCancel || got[0].Action == nil || got[0].Action.URL != svc.cfg.PublicURL+wantCancel {
+		t.Fatalf("cancellation request should link to %s: %+v", wantCancel, got)
+	}
+
+	// The bell reads the link back from the store.
+	n, err := st.CreateNotification(ctx, domain.Notification{UserID: &admin.User.ID, Channel: "email", Recipient: "x", Body: "b", Status: "sent", Link: wantCancel})
+	if err != nil || n.Link != wantCancel {
+		t.Fatalf("link not stored: %+v %v", n, err)
+	}
+	list, err := st.ListNotifications(ctx, &admin.User.ID, 5)
+	if err != nil || len(list) == 0 || list[0].Link != wantCancel {
+		t.Fatalf("link not listed: %+v %v", list, err)
 	}
 }

@@ -179,9 +179,10 @@ func (s *Service) SubmitRequest(ctx context.Context, actor Actor, in RequestInpu
 	if who == "" {
 		who = actor.User.FullName
 	}
-	s.notifyManagers(ctx, NRequestNew, "בקשה חדשה להזמנה – "+req.Title,
+	s.notifyManagersLink(ctx, NRequestNew, "בקשה חדשה להזמנה – "+req.Title,
 		fmt.Sprintf("%s ביקש/ה את %s בתאריך %s:\n%s\nלאישור או דחייה: מסך הזמנות ובקשות.",
-			who, req.RoomName, req.StartsAt.In(s.loc).Format("02/01/2006 15:04"), req.Title))
+			who, req.RoomName, req.StartsAt.In(s.loc).Format("02/01/2006 15:04"), req.Title),
+		Link{Label: "לצפייה בבקשה", Path: "/admin/bookings?tab=requests&request=" + req.ID.String()})
 	return req, nil
 }
 

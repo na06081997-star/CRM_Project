@@ -171,16 +171,19 @@ func (s *Service) RequestCancellation(ctx context.Context, actor Actor, id uuid.
 	}
 	s.audit(ctx, actor, "booking", id, "cancel_request", map[string]any{"title": b.Title, "reason": reason})
 	s.emit(ctx, EvRequestChanged, map[string]any{"action": "cancel_requested", "bookingId": id}, realtime.TopicStaff)
-	s.notifyManagers(ctx, NCancelRequested, "בקשת ביטול חדשה – "+b.Title,
+	s.notifyManagersLink(ctx, NCancelRequested, "בקשת ביטול חדשה – "+b.Title,
 		fmt.Sprintf("%s ביקש/ה לבטל את \"%s\" (%s).\nסיבה: %s\nההחלטה: מסך הזמנות ובקשות.",
-			actor.User.FullName, b.Title, b.StartsAt.In(s.loc).Format("02/01/2006 15:04"), strings.TrimSpace(reason)))
+			actor.User.FullName, b.Title, b.StartsAt.In(s.loc).Format("02/01/2006 15:04"), strings.TrimSpace(reason)),
+		Link{Label: "לטיפול בבקשת הביטול", Path: "/admin/bookings?tab=cancellations&booking=" + id.String()})
 	s.emit(ctx, EvBookingChanged, map[string]any{"action": "cancel_requested", "ids": []uuid.UUID{id}}, realtime.TopicStaff)
 	return nil
 }
 
 // ResolveCancellation approves (cancels the booking, freeing the room) or
 // declines an owner's cancellation request. Until then the room stays blocked.
-func (s *Service) ResolveCancellation(ctx context.Context, actor Actor, id uuid.UUID, approve bool, note string) error {
+// On a weekly series, scope "series" approves it for this meeting and every
+// later one; any other scope cancels this meeting only.
+func (s *Service) ResolveCancellation(ctx context.Context, actor Actor, id uuid.UUID, approve bool, note, scope string) error {
 	if err := actor.Require(domain.ActReviewRequests); err != nil {
 		return err
 	}
@@ -194,11 +197,24 @@ func (s *Service) ResolveCancellation(ctx context.Context, actor Actor, id uuid.
 		return v
 	}
 	requester := b.CancelRequestedBy
+	targets := []domain.Booking{b}
+	if approve && scope == "series" && b.SeriesID != nil {
+		all, err := s.store.ListBookings(ctx, store.BookingFilter{SeriesID: b.SeriesID, From: b.StartsAt.Add(-time.Minute)})
+		if err != nil {
+			return err
+		}
+		targets = targets[:0]
+		for _, t := range all {
+			if t.Status.Blocks() && !t.StartsAt.Before(b.StartsAt) {
+				targets = append(targets, t)
+			}
+		}
+	}
 	var dropped []domain.Task
 	if approve {
 		err = s.store.InTx(ctx, func(tx *store.Store) error {
 			var err error
-			dropped, err = cancelBookings(ctx, tx, []domain.Booking{b})
+			dropped, err = cancelBookings(ctx, tx, targets)
 			return err
 		})
 	} else {
@@ -212,11 +228,18 @@ func (s *Service) ResolveCancellation(ctx context.Context, actor Actor, id uuid.
 	if approve {
 		action = "cancel_approved"
 	}
-	s.audit(ctx, actor, "booking", id, action, map[string]any{"title": b.Title, "note": note})
+	if approve && len(targets) > 1 {
+		for _, t := range targets[1:] {
+			s.audit(ctx, actor, "booking", t.ID, "cancel", map[string]any{"title": t.Title, "series": true})
+		}
+	}
+	s.audit(ctx, actor, "booking", id, action, map[string]any{"title": b.Title, "note": note, "count": len(targets)})
 	if requester != nil {
 		if u, err := s.store.UserByID(ctx, *requester); err == nil {
 			when := b.StartsAt.In(s.loc).Format("02/01/2006 15:04")
-			if approve {
+			if approve && len(targets) > 1 {
+				s.notifyIf(ctx, NCancelResolved, u, "בקשת הביטול אושרה", fmt.Sprintf("\"%s\": %d המפגשים מ-%s והלאה בוטלו והחדר שוחרר.", b.Title, len(targets), when))
+			} else if approve {
 				s.notifyIf(ctx, NCancelResolved, u, "בקשת הביטול אושרה", fmt.Sprintf("ההזמנה \"%s\" (%s) בוטלה והחדר שוחרר.", b.Title, when))
 			} else {
 				msg := fmt.Sprintf("בקשת הביטול להזמנה \"%s\" (%s) לא אושרה – ההזמנה בתוקף.", b.Title, when)
@@ -227,8 +250,10 @@ func (s *Service) ResolveCancellation(ctx context.Context, actor Actor, id uuid.
 			}
 		}
 	}
-	b.Status = domain.StatusCancelled
-	s.bookingChanged(ctx, action, b)
+	if !approve {
+		targets = []domain.Booking{b}
+	}
+	s.bookingChanged(ctx, action, targets...)
 	s.emit(ctx, EvRequestChanged, map[string]any{"action": action, "bookingId": id}, realtime.TopicStaff)
 	return nil
 }

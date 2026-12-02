@@ -435,6 +435,8 @@ type Notification struct {
 	ReadAt    *time.Time `json:"readAt"`
 	SentAt    *time.Time `json:"sentAt"`
 	CreatedAt time.Time  `json:"createdAt"`
+	// Link is the in-app path of what the notification is about ("/admin/bookings?…").
+	Link string `json:"link"`
 }
 
 type AuditEntry struct {

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/na06081997-star/CRM_Project/backend/internal/domain"
+	"github.com/na06081997-star/CRM_Project/backend/internal/notify"
 	"github.com/na06081997-star/CRM_Project/backend/internal/realtime"
 	"github.com/na06081997-star/CRM_Project/backend/internal/store"
 )
@@ -81,7 +82,8 @@ func (s *Service) ReportIssue(ctx context.Context, actor Actor, in IssueInput) (
 	if t.RoomName != nil {
 		where = " – " + *t.RoomName
 	}
-	s.notifyManagers(ctx, NIssueNew, "פנייה חדשה לצוות התפעול", fmt.Sprintf("%s פתח/ה פנייה: %s%s\nיש לשבץ אותה לאיש צוות במסך משימות תפעול.", actor.User.FullName, t.Title, where))
+	s.notifyManagersLink(ctx, NIssueNew, "פנייה חדשה לצוות התפעול", fmt.Sprintf("%s פתח/ה פנייה: %s%s\nיש לשבץ אותה לאיש צוות במסך משימות תפעול.", actor.User.FullName, t.Title, where),
+		Link{Label: "לשיבוץ הפנייה", Path: "/admin/tasks"})
 	return t, nil
 }
 
@@ -127,6 +129,11 @@ func (s *Service) AssignTask(ctx context.Context, actor Actor, id uuid.UUID, ass
 
 // notifyManagers messages every active admin.
 func (s *Service) notifyManagers(ctx context.Context, key, subject, body string) {
+	s.notifyManagersLink(ctx, key, subject, body, Link{})
+}
+
+// notifyManagersLink messages every active admin, pointing at the screen to act on.
+func (s *Service) notifyManagersLink(ctx context.Context, key, subject, body string, l Link) {
 	if !s.notifyOn(ctx, key) {
 		return
 	}
@@ -137,7 +144,7 @@ func (s *Service) notifyManagers(ctx context.Context, key, subject, body string)
 		}
 		for _, u := range users {
 			if u.IsActive {
-				s.notifyUser(u, subject, body)
+				s.notifyLink(notify.Recipient{UserID: &u.ID, Name: u.FullName, Email: u.Email}, subject, body, l)
 			}
 		}
 	}
