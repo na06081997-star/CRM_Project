@@ -33,7 +33,7 @@ import (
 // version tracks the release (release-please bumps it with VERSION); the
 // Dockerfile overrides it from VERSION and bakes in the branch and commit.
 var (
-	version = "0.1.0" // x-release-please-version
+	version = "0.2.0" // x-release-please-version
 	ref     = ""
 	sha     = ""
 	builtAt = ""
