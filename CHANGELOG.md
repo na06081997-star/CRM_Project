@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/na06081997-star/CRM_Project/compare/v0.2.0...v0.2.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* liens directs vers la demande + annulation d'une occurrence ou de la série ([#9](https://github.com/na06081997-star/CRM_Project/issues/9)) ([74fdbdc](https://github.com/na06081997-star/CRM_Project/commit/74fdbdc3e0726246d21859227be1f63dffc3e0de))
+
 ## [0.2.0](https://github.com/na06081997-star/CRM_Project/compare/v0.1.0...v0.2.0) (2026-12-02)
 
 
