@@ -45,20 +45,20 @@ func (s *Store) DeleteAttachment(ctx context.Context, id uuid.UUID) error {
 
 // ── Notifications ────────────────────────────────────────────
 
-const notificationCols = `id, user_id, channel, recipient, subject, body, status, error, read_at, sent_at, created_at`
+const notificationCols = `id, user_id, channel, recipient, subject, body, status, error, read_at, sent_at, created_at, link`
 
 func scanNotification(r pgx.Row) (domain.Notification, error) {
 	var n domain.Notification
 	err := r.Scan(&n.ID, &n.UserID, &n.Channel, &n.Recipient, &n.Subject, &n.Body, &n.Status, &n.Error,
-		&n.ReadAt, &n.SentAt, &n.CreatedAt)
+		&n.ReadAt, &n.SentAt, &n.CreatedAt, &n.Link)
 	return n, mapErr(err)
 }
 
 func (s *Store) CreateNotification(ctx context.Context, n domain.Notification) (domain.Notification, error) {
 	return scanNotification(s.q.QueryRow(ctx, `
-		INSERT INTO notifications (user_id, channel, recipient, subject, body, status, error, sent_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+notificationCols,
-		n.UserID, n.Channel, n.Recipient, n.Subject, n.Body, n.Status, n.Error, n.SentAt))
+		INSERT INTO notifications (user_id, channel, recipient, subject, body, status, error, sent_at, link)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+notificationCols,
+		n.UserID, n.Channel, n.Recipient, n.Subject, n.Body, n.Status, n.Error, n.SentAt, n.Link))
 }
 
 func (s *Store) ListNotifications(ctx context.Context, userID *uuid.UUID, limit int) ([]domain.Notification, error) {

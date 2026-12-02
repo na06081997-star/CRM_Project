@@ -373,10 +373,10 @@ func TestCoordinatorVisibilityAndActivityRoute(t *testing.T) {
 	if c, _ := svc.CheckConflicts(ctx, room.ID, start, start.Add(time.Hour), uuid.Nil); len(c) == 0 {
 		t.Fatal("room must stay blocked while cancellation is pending")
 	}
-	if err := svc.ResolveCancellation(ctx, yoav, b.ID, true, ""); !errors.Is(err, domain.ErrForbidden) {
+	if err := svc.ResolveCancellation(ctx, yoav, b.ID, true, "", ""); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatal("coordinator cannot approve own cancellation")
 	}
-	if err := svc.ResolveCancellation(ctx, admin, b.ID, true, ""); err != nil {
+	if err := svc.ResolveCancellation(ctx, admin, b.ID, true, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := svc.CheckConflicts(ctx, room.ID, start, start.Add(time.Hour), uuid.Nil); len(c) != 0 {

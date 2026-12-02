@@ -117,11 +117,74 @@ func TestResolvedCancellationCancelsTasks(t *testing.T) {
 	if err := svc.RequestCancellation(ctx, yoav, b.ID, "החוג בוטל"); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.ResolveCancellation(ctx, admin, b.ID, true, ""); err != nil {
+	if err := svc.ResolveCancellation(ctx, admin, b.ID, true, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := st.TaskByID(ctx, task.ID); got.Status != domain.TaskCancelled {
 		t.Fatalf("task should be cancelled, got %s", got.Status)
+	}
+}
+
+// A cancellation request on a weekly activity can be approved for that one
+// meeting or for the whole series from that meeting on.
+func TestResolvedCancellationOneOrWholeSeries(t *testing.T) {
+	svc, st := setup(t)
+	ctx := context.Background()
+	admin := actor(t, st, "shiri@matnas.local")
+	yoav := actor(t, st, "yosef@matnas.local")
+	room := roomNamed(t, st, "חדר 11 יצירה")
+	start := localAt(svc, 101, 16)
+	until := start.AddDate(0, 0, 28)
+	res, err := svc.CreateBooking(ctx, admin, BookingInput{RoomID: room.ID, Title: "חוג", Type: domain.BookingActivity,
+		CoordinatorID: &yoav.User.ID, StartsAt: start, EndsAt: start.Add(time.Hour), RepeatUntil: &until})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Created) != 5 {
+		t.Fatalf("want 5 weekly meetings, got %d", len(res.Created))
+	}
+	status := func(id uuid.UUID) domain.BookingStatus {
+		b, err := st.BookingByID(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Status
+	}
+
+	// Only this one: the 2nd meeting.
+	second := res.Created[1]
+	if err := svc.RequestCancellation(ctx, yoav, second.ID, "חג"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveCancellation(ctx, admin, second.ID, true, "", "one"); err != nil {
+		t.Fatal(err)
+	}
+	for i, b := range res.Created {
+		want := domain.StatusConfirmed
+		if i == 1 {
+			want = domain.StatusCancelled
+		}
+		if got := status(b.ID); got != want {
+			t.Fatalf("meeting %d: %s, want %s", i, got, want)
+		}
+	}
+
+	// The whole series from the 4th meeting on: earlier meetings stay.
+	fourth := res.Created[3]
+	if err := svc.RequestCancellation(ctx, yoav, fourth.ID, "החוג נסגר"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveCancellation(ctx, admin, fourth.ID, true, "", "series"); err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.BookingStatus{domain.StatusConfirmed, domain.StatusCancelled, domain.StatusConfirmed, domain.StatusCancelled, domain.StatusCancelled}
+	for i, b := range res.Created {
+		if got := status(b.ID); got != want[i] {
+			t.Fatalf("meeting %d: %s, want %s", i, got, want[i])
+		}
+	}
+	if open, _ := st.ListBookings(ctx, store.BookingFilter{CancelRequested: true}); len(open) != 0 {
+		t.Fatalf("no cancellation request should stay open: %+v", open)
 	}
 }
 

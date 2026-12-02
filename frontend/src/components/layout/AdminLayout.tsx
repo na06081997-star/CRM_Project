@@ -33,7 +33,7 @@ import { roleLabel } from '@/lib/labels'
 import { usePrefs } from '@/lib/prefs'
 import { useBuildings } from '@/lib/queries'
 import { useLiveInvalidation } from '@/lib/realtime'
-import type { BookingRequest, Notification, PaymentSummary } from '@/lib/types'
+import type { Booking, BookingRequest, Notification, PaymentSummary } from '@/lib/types'
 import { Avatar, Button, IconButton, Select } from '../ui'
 import { CommandPalette } from './CommandPalette'
 import { Logo, PoweredBy } from './Logo'
@@ -65,6 +65,13 @@ export function AdminLayout() {
     enabled: can('requests:review'),
   })
   // Coordinator tickets waiting for a worker.
+  // Same query as the "בקשות ביטול" tab: one request, one cache.
+  const cancels = useQuery({
+    queryKey: ['bookings', 'cancel-requests'],
+    queryFn: () => api.get<Booking[]>('/bookings', { cancelRequested: 'true' }),
+    enabled: can('requests:review'),
+  })
+  const toHandle = (pending.data?.length ?? 0) + (cancels.data?.length ?? 0)
   const tickets = useQuery({
     queryKey: ['tasks', 'unassigned'],
     queryFn: () => api.get<unknown[]>('/tasks', { unassigned: true, statuses: ['open'] }),
@@ -91,7 +98,7 @@ export function AdminLayout() {
   const main: NavItem[] = [
     { to: '/admin', label: 'לוח בקרה', icon: <LayoutGrid />, perm: 'dashboard:view', end: true },
     { to: '/admin/calendar', label: 'יומן הזמנות', icon: <CalendarDays />, perm: 'calendar:view' },
-    { to: '/admin/bookings', label: 'הזמנות ובקשות', icon: <ClipboardList />, perm: 'requests:review', badge: pending.data?.length },
+    { to: '/admin/bookings', label: 'הזמנות ובקשות', icon: <ClipboardList />, perm: 'requests:review', badge: toHandle },
     { to: '/admin/rooms', label: 'חדרים ואולמות', icon: <Building2 />, perm: 'rooms:manage' },
     { to: '/admin/customers', label: 'לקוחות', icon: <Users />, perm: 'customers:manage' },
     { to: '/admin/coordinators', label: 'רכזים', icon: <UserCog />, perm: 'coordinators:manage' },
@@ -178,7 +185,7 @@ export function AdminLayout() {
     { to: '/admin', label: 'בקרה', icon: <LayoutGrid />, end: true, perm: 'dashboard:view' },
     { to: '/admin/calendar', label: 'יומן', icon: <CalendarDays />, perm: 'calendar:view' },
     { to: '/admin/calendar?new=1', label: 'הזמנה חדשה', icon: <Plus />, primary: true, perm: 'bookings:manage' },
-    { to: '/admin/bookings', label: 'בקשות', icon: <ClipboardList />, badge: pending.data?.length, perm: 'requests:review' },
+    { to: '/admin/bookings', label: 'בקשות', icon: <ClipboardList />, badge: toHandle, perm: 'requests:review' },
     { to: '/admin/payments', label: 'תשלומים', icon: <CreditCard />, badge: pay.data?.unpaidCount, perm: 'payments:view' },
   ]
 
@@ -254,6 +261,7 @@ export function AdminLayout() {
 
 export function NotificationsBell() {
   const [open, setOpen] = useState(false)
+  const navigate = useNavigate()
   const { data = [], refetch } = useQuery({
     queryKey: ['notifications'],
     queryFn: () => api.get<Notification[]>('/notifications', { limit: 20 }),
@@ -282,13 +290,35 @@ export function NotificationsBell() {
             <p className="border-b border-line px-4 py-3 text-sm font-semibold">התראות</p>
             <div className="scroll-thin max-h-96 overflow-y-auto">
               {data.length === 0 && <p className="p-6 text-center text-sm text-muted">אין התראות חדשות</p>}
-              {data.map((n) => (
-                <div key={n.id} className="border-b border-line/60 px-4 py-3 last:border-0">
-                  <p className="text-sm font-medium">{n.subject || 'הודעה'}</p>
-                  <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-xs text-muted">{n.body}</p>
-                  <p className="mt-1 text-[11px] text-muted/80">{relative(n.createdAt)}</p>
-                </div>
-              ))}
+              {data.map((n) => {
+                const content = (
+                  <>
+                    <p className="text-sm font-medium">{n.subject || 'הודעה'}</p>
+                    <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-xs text-muted">{n.body}</p>
+                    <p className="mt-1 text-[11px] text-muted/80">{relative(n.createdAt)}</p>
+                  </>
+                )
+                // In-app paths only ("/admin/…"): never an outside address.
+                return n.link?.startsWith('/') && !n.link.startsWith('//') ? (
+                  <a
+                    key={n.id}
+                    href={n.link}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      setOpen(false)
+                      navigate(n.link!)
+                    }}
+                    className="block border-b border-line/60 px-4 py-3 transition last:border-0 hover:bg-subtle"
+                  >
+                    {content}
+                    <p className="mt-1 text-[11px] font-medium text-brand">לפתיחת הבקשה ←</p>
+                  </a>
+                ) : (
+                  <div key={n.id} className="border-b border-line/60 px-4 py-3 last:border-0">
+                    {content}
+                  </div>
+                )
+              })}
             </div>
           </div>
         </>
