@@ -326,12 +326,13 @@ func (s *Server) resolveCancellation(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Approve bool   `json:"approve"`
 		Note    string `json:"note"`
+		Scope   string `json:"scope"` // "series": this meeting and every later one of a weekly series
 	}
 	if err := decode(r, &in); err != nil {
 		fail(w, r, err)
 		return
 	}
-	if err := s.svc.ResolveCancellation(r.Context(), mustActor(r), id, in.Approve, in.Note); err != nil {
+	if err := s.svc.ResolveCancellation(r.Context(), mustActor(r), id, in.Approve, in.Note, in.Scope); err != nil {
 		fail(w, r, err)
 		return
 	}

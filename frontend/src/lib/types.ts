@@ -440,6 +440,8 @@ export interface Notification {
   status: string
   readAt: string | null
   createdAt: string
+  /** In-app path of what the notification is about ("/admin/bookings?…"); empty when none. */
+  link?: string
 }
 
 export interface AuditEntry {

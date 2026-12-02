@@ -139,16 +139,38 @@ func (s *Service) notifyTo(r notify.Recipient, subject, body string) {
 
 // notifyAction is notifyTo with a main button in the e-mail.
 func (s *Service) notifyAction(r notify.Recipient, subject, body string, action *mailer.Action) {
+	s.send(notify.Message{To: r, Subject: subject, Body: body, Action: action})
+}
+
+// Link points a notification at a screen of the CRM: the e-mail gets a button
+// to it and the bell opens it.
+type Link struct {
+	Label string // e-mail button
+	Path  string // in-app path, "/admin/bookings?tab=…"
+}
+
+// notifyLink is notifyTo pointing at a screen of the CRM.
+func (s *Service) notifyLink(r notify.Recipient, subject, body string, l Link) {
+	m := notify.Message{To: r, Subject: subject, Body: body, Link: l.Path}
+	if l.Path != "" && s.cfg.PublicURL != "" {
+		m.Action = &mailer.Action{Label: l.Label, URL: s.cfg.PublicURL + l.Path}
+	}
+	s.send(m)
+}
+
+// send delivers m in the background and pushes it live to account holders.
+func (s *Service) send(m notify.Message) {
+	r := m.To
 	s.bg.Add(1)
 	go func() {
 		defer s.bg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := s.notify.Send(ctx, notify.Message{To: r, Subject: subject, Body: body, Action: action}); err != nil {
+		if err := s.notify.Send(ctx, m); err != nil {
 			slog.Warn("notification failed", "to", r.UserID, "err", err)
 		}
 		if r.UserID != nil {
-			s.emit(ctx, EvNotification, map[string]string{"subject": subject, "body": body}, realtime.UserTopic(r.UserID.String()))
+			s.emit(ctx, EvNotification, map[string]string{"subject": m.Subject, "body": m.Body, "link": m.Link}, realtime.UserTopic(r.UserID.String()))
 		}
 	}()
 }

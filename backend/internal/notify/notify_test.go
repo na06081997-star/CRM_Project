@@ -64,3 +64,14 @@ func TestDispatcherFailsWhenAllFail(t *testing.T) {
 		t.Fatal("expected error when every channel fails")
 	}
 }
+
+func TestDispatcherRecordsTheInAppLink(t *testing.T) {
+	rec := &memRecorder{}
+	d := &Dispatcher{rec: rec, channels: []Channel{fakeChannel{name: "ok"}}}
+	if err := d.Send(context.Background(), Message{Body: "hi", Link: "/admin/bookings?tab=cancellations&booking=b1"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.got) != 1 || rec.got[0].Link != "/admin/bookings?tab=cancellations&booking=b1" {
+		t.Fatalf("the bell needs the link of the notification: %+v", rec.got)
+	}
+}

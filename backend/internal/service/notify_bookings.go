@@ -263,5 +263,6 @@ func (s *Service) SendRequestsDigest(ctx context.Context) {
 	if total > len(list) {
 		body += fmt.Sprintf("\nועוד %d בקשות.", total-len(list))
 	}
-	s.notifyManagers(ctx, NRequestsDigest, fmt.Sprintf("בקשות ממתינות לטיפול (%d)", total), body+"\nלטיפול: מסך הזמנות ובקשות.")
+	s.notifyManagersLink(ctx, NRequestsDigest, fmt.Sprintf("בקשות ממתינות לטיפול (%d)", total), body+"\nלטיפול: מסך הזמנות ובקשות.",
+		Link{Label: "למסך הזמנות ובקשות", Path: "/admin/bookings"})
 }
